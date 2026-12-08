@@ -170,6 +170,13 @@ mark.add { background: var(--add-bg); color: var(--add-ink); font-weight: 550; }
 mark.del { background: var(--del-bg); color: var(--del-ink); text-decoration: line-through; text-decoration-thickness: 1px; }
 
 /* samples */
+.fixes { border-top: 1px solid var(--line); }
+.fixrow { display: grid; grid-template-columns: 48px 1fr; gap: 12px; padding: 10px 6px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 15.5px; line-height: 1.7; border-radius: 6px; }
+.fixrow:hover, .fixrow.on { background: var(--bg-soft); }
+.fixrow .t { font: 12.5px/2.1 var(--mono); color: var(--ink-3); }
+.fixrow.on .t { color: var(--accent); }
+.fixbody { color: var(--ink-2); }
+.fixes > p { padding: 14px 6px; }
 .pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
 .pills button { border: 1px solid var(--line-2); background: var(--card); border-radius: 999px; padding: 8px 16px; cursor: pointer; font-size: 14px; text-align: left; }
 .pills button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
@@ -182,11 +189,11 @@ mark.del { background: var(--del-bg); color: var(--del-ink); text-decoration: li
 .player .info span { font-size: 13px; color: var(--ink-3); }
 .bar { height: 6px; border-radius: 3px; background: var(--bg-sunk); margin: 14px 0 6px; cursor: pointer; position: relative; overflow: hidden; }
 .bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent); border-radius: 3px; }
-.times { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--ink-3); margin-bottom: 22px; }
-.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 22px; }
+.times { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--ink-3); margin-bottom: 14px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
 .chip { font-size: 12.5px; border: 1px solid var(--line); background: var(--bg-soft); border-radius: 14px; padding: 4px 12px; color: var(--ink-2); }
 .chip b { color: var(--ink); font-weight: 600; }
-.note { font-size: 13.5px; color: var(--ink-3); margin-top: 18px; }
+.note { font-size: 13.5px; color: var(--ink-3); margin-top: 12px; }
 
 /* steps / features */
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }

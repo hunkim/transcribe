@@ -139,7 +139,7 @@
     <header>
       <p class="kicker">샘플</p>
       <h2>실제 강의로 비교</h2>
-      <p>성킴(Sung Kim)의 「모두를 위한 딥러닝」 강의 일부를 이 API로 전사한 결과입니다. 왼쪽이 인식 원본, 오른쪽이 Solar 보정본입니다.</p>
+      <p>성킴(Sung Kim)의 「모두를 위한 딥러닝」 강의 일부를 이 API로 전사했습니다. Solar가 고친 곳만 모았습니다.</p>
     </header>
     <div class="pills" id="samplePills" role="tablist" aria-label="샘플 강의"></div>
     <div class="card sample">
@@ -152,8 +152,9 @@
       <div class="bar" id="bar"><i id="barFill"></i></div>
       <div class="times"><span id="tNow">0:00</span><span id="tEnd">0:00</span></div>
       <div class="chips" id="sChips"></div>
-      <div class="cmp sync" id="sCmp"></div>
-      <p class="note">재생하면 지금 말하는 구간이 진해집니다. 구간을 누르면 그 위치부터 들을 수 있습니다. 보정은 확실히 잘못 들은 단어만 바꾸고 말투와 군말은 그대로 둡니다.</p>
+      <div class="fixes" id="sCmp"></div>
+      <p class="note" id="sHint"></p>
+      <p class="note">줄을 누르면 그 대목을 들을 수 있습니다. 고치지 않은 나머지는 인식 원본 그대로입니다.</p>
     </div>
   </div>
 </section>

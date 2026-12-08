@@ -16,37 +16,42 @@
     wave.appendChild(b);
   }
 
-  // Word-level diff (longest common subsequence): fills `rawEl` with the raw text, marking words that were
-  // replaced, and `fixEl` with the corrected text, marking the new words.
-  function renderDiff(rawEl, fixEl, raw, fixed) {
-    const a = raw.split(/\s+/).filter(Boolean), b = fixed.split(/\s+/).filter(Boolean);
-    const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
-    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    const put = (parent, word, cls) => {
-      if (parent.childNodes.length) parent.append(" ");
-      if (cls) parent.append(el("mark", cls, word)); else parent.append(word);
-    };
-    let i = 0, j = 0;
-    while (i < a.length || j < b.length) {
-      if (i < a.length && j < b.length && a[i] === b[j]) { put(rawEl, a[i++]); put(fixEl, b[j++]); }
-      else if (j < b.length && (i === a.length || dp[i][j + 1] >= dp[i + 1][j])) put(fixEl, b[j++], "add");
-      else put(rawEl, a[i++], "del");
-    }
-  }
-
-  // The three-column comparison: time, raw, corrected. Returns the row elements.
-  function renderCompare(box, segs, onPick) {
+  // Samples show only what the correction changed: one compact line per fix, with a few words around it.
+  // Each line knows roughly when it is spoken (by its word position inside the segment).
+  function renderFixes(box, segs, onPick) {
+    const rows = [], CTX = 6;
     box.textContent = "";
-    box.append(el("div", "h", ""), el("div", "h", "인식 원본"), el("div", "h", "Solar 보정"));
-    return segs.map((s) => {
-      const row = el("div", "row"), raw = el("div", "raw"), fix = el("div", "fix");
-      row.append(el("div", "t", clock(s.start)), raw, fix);
-      renderDiff(raw, fix, s.raw ?? s.text, s.text);
-      if (onPick) row.addEventListener("click", () => onPick(s));
-      box.append(row);
-      return row;
+    segs.filter((sg) => sg.raw).forEach((sg) => {
+      const a = sg.raw.split(/\s+/).filter(Boolean), b = sg.text.split(/\s+/).filter(Boolean);
+      const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+      for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      const ops = []; // [kind, word, index in raw]
+      let i = 0, j = 0;
+      while (i < a.length || j < b.length) {
+        if (i < a.length && j < b.length && a[i] === b[j]) { ops.push(["same", b[j], i]); i++; j++; }
+        else if (i < a.length && (j === b.length || dp[i + 1][j] >= dp[i][j + 1])) { ops.push(["del", a[i], i]); i++; }
+        else { ops.push(["add", b[j], i]); j++; }
+      }
+      for (let k = 0; k < ops.length; k++) {
+        if (ops[k][0] === "same") continue;
+        let end = k;
+        while (end + 1 < ops.length && ops[end + 1][0] !== "same") end++;
+        const t = sg.start + (ops[k][2] / Math.max(1, a.length)) * (sg.end - sg.start);
+        const row = el("div", "fixrow"), body = el("div", "fixbody");
+        const from = Math.max(0, k - CTX), to = Math.min(ops.length, end + 1 + CTX);
+        if (from > 0) body.append("… ");
+        ops.slice(from, to).forEach(([kind, w], n) => { if (n) body.append(" "); body.append(kind === "same" ? w : el("mark", kind, w)); });
+        if (to < ops.length) body.append(" …");
+        row.append(el("div", "t", clock(t)), body);
+        row.dataset.t = t;
+        row.addEventListener("click", () => onPick(Math.max(sg.start, t - 2.5)));
+        box.append(row); rows.push(row);
+        k = end;
+      }
     });
+    if (!rows.length) box.append(el("p", "muted", "이 구간에서는 고친 곳이 없습니다."));
+    return rows;
   }
 
   // ---- try it ----
@@ -326,9 +331,7 @@
     const t = audio.currentTime;
     $("barFill").style.width = `${Math.min(100, (t / cur.duration) * 100)}%`;
     $("tNow").textContent = clock(t);
-    let on = -1;
-    cur.segments.forEach((s, i) => { if (t >= s.start - 0.05) on = i; });
-    rows.forEach((r, i) => r.classList.toggle("on", i === on));
+    rows.forEach((r) => r.classList.toggle("on", !audio.paused && t >= r.dataset.t - 2.6 && t < +r.dataset.t + 3));
   });
 
   // Audio is fetched whole and played from a blob URL, so seeking works without byte-range requests.
@@ -353,8 +356,9 @@
     const chips = $("sChips");
     chips.textContent = "";
     const chip = (k, v) => { const c = el("span", "chip"); c.append(k + " ", el("b", "", v)); chips.append(c); };
-    chip("길이", `${Math.round(s.duration)}초`); chip("고친 구간", `${s.segments.filter((x) => x.raw).length}개`); chip("힌트", data.hint);
-    rows = renderCompare($("sCmp"), s.segments, (seg) => playFrom(seg.start));
+    rows = renderFixes($("sCmp"), s.segments, playFrom);
+    chip("길이", `${Math.round(s.duration)}초`); chip("고친 곳", `${rows.length}곳`);
+    $("sHint").textContent = "힌트: " + data.hint;
     setIcon();
   }
   fetch("/static/samples/samples.json").then((r) => r.json()).then((data) => {
