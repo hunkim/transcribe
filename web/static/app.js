@@ -62,46 +62,129 @@
     if (keyOf()) q.append("내 키로 호출합니다");
     else if (!demoOn) q.append("지금은 무료 체험이 꺼져 있습니다. 아래에 키를 넣어 주세요.");
     else if (left != null) { q.append("무료 체험 오늘 "); q.append(el("b", "", `${left}회`)); q.append(" 남음"); }
-    $("go").disabled = !(blob && (keyOf() || (demoOn && left !== 0)));
+    $("go").disabled = busy || !(blob && (keyOf() || (demoOn && left !== 0)));
+    $("go").hidden = !blob;
   }
   fetch("/v1/demo/quota").then((r) => r.json()).then((q) => { demoOn = q.enabled; left = q.remaining; ready(); }).catch(() => {});
 
-  function setAudio(b, n) {
+  function setAudio(b, n, mic) {
     const cap = keyOf() ? 25 : 10;
-    if (b.size > cap * 1024 * 1024) return status(`파일이 ${cap}MB를 넘습니다.`, true);
+    if (b.size > cap * 1024 * 1024) { status(`파일이 ${cap}MB를 넘습니다.`, true); return false; }
     blob = b; name = n;
-    $("dropText").textContent = `${n} · ${(b.size / 1048576).toFixed(1)}MB`;
+    $("dropText").textContent = mic ? "또는 오디오 파일 올리기" : `${n} · ${(b.size / 1048576).toFixed(1)}MB`;
     $("player").src = URL.createObjectURL(b); $("player").hidden = false;
     status(""); ready();
+    return true;
   }
 
   const drop = $("drop");
   drop.addEventListener("click", () => $("file").click());
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
-  $("file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) setAudio(f, f.name); });
+  $("file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f && setAudio(f, f.name)) run(); });
   ["dragover", "dragenter"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) setAudio(f, f.name); });
+  drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f && setAudio(f, f.name)) run(); });
 
-  $("rec").addEventListener("click", async () => {
+  // ---- recorder: live waveform while speaking, transcription starts the moment recording stops ----
+  const box = $("recbox"), scope = $("scope"), g = scope.getContext("2d");
+  let actx = null, analyser = null, levels = [], raf = 0, recStart = 0, busy = false;
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  function sizeScope() {
+    const dpr = window.devicePixelRatio || 1;
+    scope.width = Math.round(scope.clientWidth * dpr); scope.height = Math.round(scope.clientHeight * dpr);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  // Bars scroll in from the right; each is the loudness of the last ~45 ms, mirrored around the middle.
+  function draw() {
+    const w = scope.clientWidth, h = scope.clientHeight, step = 5, n = Math.floor(w / step);
+    g.clearRect(0, 0, w, h);
+    const view = levels.slice(-n), off = n - view.length;
+    for (let i = 0; i < n; i++) {
+      const v = i >= off ? view[i - off] : 0, bh = Math.max(3, v * (h - 8));
+      g.fillStyle = v > 0.02 ? css(i > n - 14 ? "--accent" : "--ink") : css("--line-2");
+      g.beginPath(); g.roundRect(i * step, (h - bh) / 2, 3, bh, 1.5); g.fill();
+    }
+  }
+  function tick() {
+    const buf = new Uint8Array(analyser.fftSize);
+    let last = 0;
+    const loop = (t) => {
+      raf = requestAnimationFrame(loop);
+      if (t - last < 45) return;
+      last = t;
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (const b of buf) sum += ((b - 128) / 128) ** 2;
+      levels.push(Math.min(1, Math.sqrt(sum / buf.length) * 4.5));
+      if (levels.length > 400) levels.shift();
+      draw();
+      const sec = (performance.now() - recStart) / 1000;
+      $("recLabel").textContent = clock(sec);
+      if (sec > (keyOf() ? 1800 : 590)) recorder?.stop(); // stay inside the upload limits
+    };
+    raf = requestAnimationFrame(loop);
+  }
+  function listening(msg, spin) {
+    $("result").hidden = true; $("meta").hidden = true; $("empty").hidden = false;
+    const p = $("emptyText");
+    p.textContent = "";
+    if (spin) p.append(el("span", "spinner"));
+    p.append(msg);
+  }
+  async function toggleRec() {
     if (recorder) return recorder.stop();
+    if (busy) return;
+    if (!keyOf() && demoOn && left === 0) return status("오늘 무료 체험 10회를 모두 썼습니다. 아래에 Upstage API 키를 넣으면 계속 쓸 수 있습니다.", true);
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch { return status("마이크를 쓸 수 없습니다. 브라우저 권한을 확인해 주세요.", true); }
-    chunks = [];
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch { return status("마이크를 쓸 수 없습니다. 브라우저의 마이크 권한을 확인해 주세요.", true); }
+    chunks = []; levels = [];
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = actx.createAnalyser(); analyser.fftSize = 1024;
+    actx.createMediaStreamSource(stream).connect(analyser);
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = (e) => chunks.push(e.data);
     recorder.onstop = () => {
+      cancelAnimationFrame(raf);
       stream.getTracks().forEach((t) => t.stop());
-      const type = recorder.mimeType || "audio/webm";
+      actx.close();
+      const type = recorder.mimeType || "audio/webm", sec = (performance.now() - recStart) / 1000;
       recorder = null;
-      $("rec").textContent = "마이크로 녹음"; $("rec").classList.remove("recording");
-      setAudio(new Blob(chunks, { type }), "녹음." + (type.includes("mp4") ? "m4a" : "webm"));
+      box.classList.remove("recording");
+      $("rec").setAttribute("aria-label", "녹음 시작");
+      $("recLabel").textContent = "눌러서 말하기";
+      $("recSub").hidden = false;
+      if (sec < 0.6) { listening("말하면 여기에 글이 나옵니다."); return status("너무 짧습니다. 버튼을 누르고 말한 뒤 다시 눌러 주세요.", true); }
+      if (setAudio(new Blob(chunks, { type }), "녹음." + (type.includes("mp4") ? "m4a" : "webm"), true)) run();
     };
+    recStart = performance.now();
     recorder.start();
-    $("rec").textContent = "녹음 끝내기"; $("rec").classList.add("recording");
-    status("녹음 중…");
+    box.classList.add("recording");
+    $("rec").setAttribute("aria-label", "녹음 끝내고 전사하기");
+    $("recSub").hidden = true;
+    sizeScope(); tick(); status("");
+    listening("듣고 있습니다. 다 말했으면 버튼을 다시 누르세요.");
+  }
+  $("rec").addEventListener("click", toggleRec);
+  document.addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target.closest("input, textarea, select, button, summary, a, [role=button], audio")) return;
+    e.preventDefault(); toggleRec();
   });
+  sizeScope(); draw();
+  addEventListener("resize", () => { sizeScope(); draw(); });
+  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  // Words fade in one after another, like text being typed out.
+  function reveal(box, text) {
+    box.textContent = "";
+    text.split(/(\s+)/).forEach((w, i) => {
+      if (!w.trim()) return box.append(w);
+      const sp = el("span", "w", w);
+      sp.style.animationDelay = `${Math.min(i * 14, 1600)}ms`;
+      box.append(sp);
+    });
+  }
 
   function show(view) {
     document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
@@ -109,8 +192,9 @@
   }
   document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 
-  $("go").addEventListener("click", async () => {
-    if (!blob) return;
+  async function run() {
+    if (!blob || busy) return;
+    busy = true;
     const key = keyOf(), fd = new FormData();
     fd.append("file", blob, name || "audio.webm");
     fd.append("model", "solar-transcribe");
@@ -120,7 +204,8 @@
     if (!$("fix").checked) fd.append("correction", "false");
     $("go").disabled = true;
     $("status").className = "status"; $("status").textContent = "";
-    $("status").append(el("span", "spinner"), "전사하는 중…");
+    listening("글로 옮기는 중…", true);
+    box.classList.add("busy");
     const t0 = performance.now();
     try {
       const r = key
@@ -139,7 +224,7 @@
       }
       last = d;
       const took = (performance.now() - t0) / 1000, segs = d.segments.map((s) => ({ start: s.start, end: s.end, text: s.text, raw: s.raw_text }));
-      $("text").textContent = d.text || "(말소리를 찾지 못했습니다)";
+      if (d.text) reveal($("text"), d.text); else $("text").textContent = "(말소리를 찾지 못했습니다)";
       renderCompare($("cmp"), segs);
       const meta = $("meta");
       meta.textContent = "";
@@ -150,11 +235,17 @@
       $("empty").hidden = true; $("result").hidden = false;
       show(d.correction.segments_changed ? "cmp" : "text");
       status("");
+      // on a narrow screen the result sits below the controls: bring it into view
+      if (matchMedia("(max-width: 900px)").matches) $("out").scrollIntoView({ block: "start", behavior: "smooth" });
     } catch (e) {
+      listening("말하면 여기에 글이 나옵니다.");
       status(e.message || "요청에 실패했습니다.", true);
     }
+    busy = false;
+    box.classList.remove("busy");
     ready();
-  });
+  }
+  $("go").addEventListener("click", run);
 
   $("copy").addEventListener("click", async () => {
     if (!last) return;

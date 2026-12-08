@@ -54,17 +54,24 @@
     <header>
       <p class="kicker">체험</p>
       <h2>내 목소리로 바로 확인</h2>
-      <p>파일을 올리거나 마이크로 녹음하세요. 키 없이 하루 10번까지 쓸 수 있습니다.</p>
+      <p>마이크 버튼을 누르고 말한 뒤 멈추면 바로 글이 나옵니다. 키 없이 하루 10번까지 쓸 수 있습니다.</p>
     </header>
     <div class="card play">
       <div class="in">
+        <div class="recbox" id="recbox">
+          <canvas id="scope" class="scope" aria-hidden="true"></canvas>
+          <button id="rec" type="button" class="mic" aria-label="녹음 시작">
+            <svg class="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+            <svg class="i-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.2"/></svg>
+          </button>
+          <p class="rec-label" id="recLabel">눌러서 말하기</p>
+          <p class="rec-sub" id="recSub">멈추면 바로 글로 바뀝니다 · <kbd>Space</kbd></p>
+        </div>
         <div class="drop" id="drop" role="button" tabindex="0" aria-describedby="dropHint">
-          <strong id="dropText">오디오 파일 끌어다 놓기</strong>
-          <span id="dropHint">또는 눌러서 선택 · mp3, m4a, wav, mp4, webm · 10분, 10MB까지</span>
+          <strong id="dropText">또는 오디오 파일 올리기</strong>
+          <span id="dropHint">mp3, m4a, wav, mp4, webm · 10분, 10MB까지</span>
           <input id="file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.flac,.ogg" hidden>
         </div>
-        <div class="or">또는</div>
-        <button id="rec" type="button" class="btn">마이크로 녹음</button>
         <audio id="player" controls hidden></audio>
         <div class="grid2">
           <div class="field">
@@ -88,7 +95,7 @@
           <small>주제와 정확한 표기를 적어 주면 그 표기로 맞춥니다.</small>
         </div>
         <div class="go-row">
-          <button id="go" type="button" class="btn primary" disabled>전사하기</button>
+          <button id="go" type="button" class="btn primary" disabled>다시 전사하기</button>
           <span class="quota" id="quota"></span>
         </div>
         <p id="status" class="status" role="status"></p>
@@ -104,7 +111,7 @@
       <div class="out" id="out">
         <div class="empty" id="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>
-          <p>전사 결과가 여기에 나옵니다. 보정 전후를 나란히 비교할 수 있습니다.</p>
+          <p id="emptyText">말하면 여기에 글이 나옵니다. 보정 전후를 나란히 비교할 수 있습니다.</p>
         </div>
         <div id="result" hidden>
           <div class="out-head">
