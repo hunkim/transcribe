@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solar Transcribe</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Solar Transcribe</h1>
+    <p class="lede">음성을 글로 바꾸고, Solar가 앞뒤 맥락을 보고 잘못 들은 단어를 고칩니다. OpenAI 전사 API와 호환됩니다.</p>
+  </header>
+
+  <section class="card">
+    <h2>직접 해 보기</h2>
+    <label class="field">
+      <span>Upstage API 키</span>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="up_…">
+      <small>키는 이 브라우저 탭에만 보관되고, 탭을 닫으면 사라집니다. <a href="https://console.upstage.ai/api-keys" target="_blank" rel="noopener">키 발급받기 ↗</a></small>
+    </label>
+
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="음성 파일 선택">
+      <input id="file" type="file" accept="audio/*,video/*" hidden>
+      <p id="dropText">음성 파일을 여기에 끌어다 놓거나 눌러서 고르세요 <small>(mp3, wav, m4a, webm 등 · 최대 25MB)</small></p>
+    </div>
+    <div class="row">
+      <button id="rec" type="button" class="btn">● 마이크로 녹음</button>
+      <audio id="player" controls hidden></audio>
+    </div>
+
+    <div class="grid">
+      <label class="field">
+        <span>언어</span>
+        <select id="lang">
+          <option value="">자동 감지</option>
+          <option value="ko" selected>한국어</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="zh">中文</option>
+          <option value="de">Deutsch</option>
+          <option value="fr">Français</option>
+          <option value="es">Español</option>
+          <option value="it">Italiano</option>
+          <option value="pt">Português</option>
+          <option value="nl">Nederlands</option>
+          <option value="pl">Polski</option>
+          <option value="el">Ελληνικά</option>
+          <option value="vi">Tiếng Việt</option>
+          <option value="ar">العربية</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>용어 힌트 <small>(선택)</small></span>
+        <input id="hints" type="text" maxlength="1000" placeholder="예: 텐서, shape, reduce_mean, one_hot">
+      </label>
+    </div>
+    <label class="check"><input id="correct" type="checkbox" checked> Solar로 전사 오류 보정 <small>(내 키로 solar-mini-4-5를 호출합니다)</small></label>
+
+    <div class="row">
+      <button id="go" type="button" class="btn primary" disabled>전사하기</button>
+      <span id="status" role="status"></span>
+    </div>
+  </section>
+
+  <section id="result" class="card" hidden>
+    <div class="row between">
+      <h2>결과</h2>
+      <div class="row">
+        <span id="meta" class="muted"></span>
+        <button id="copy" type="button" class="btn small">복사</button>
+        <button id="srt" type="button" class="btn small">SRT 저장</button>
+      </div>
+    </div>
+    <p id="text" class="transcript"></p>
+    <details id="segBox">
+      <summary>구간별 보기 <span id="changed" class="muted"></span></summary>
+      <ol id="segs" class="segs"></ol>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>API로 쓰기</h2>
+    <p>OpenAI SDK에서 주소만 바꾸면 됩니다. 인증은 Upstage API 키입니다.</p>
+<pre><code>from openai import OpenAI
+
+client = OpenAI(api_key="UPSTAGE_API_KEY",
+                base_url="https://transcribe.toy.x.upstage.ai/v1")
+
+r = client.audio.transcriptions.create(
+    model="solar-transcribe",
+    file=open("talk.m4a", "rb"),
+    language="ko",                    # 생략하면 자동 감지
+    prompt="텐서, shape, one_hot",    # 선택: 용어 힌트
+)
+print(r.text)</code></pre>
+<pre><code>curl https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions \
+  -H "Authorization: Bearer $UPSTAGE_API_KEY" \
+  -F file=@talk.m4a -F model=solar-transcribe -F language=ko \
+  -F response_format=srt</code></pre>
+    <table>
+      <tr><th>항목</th><th>설명</th></tr>
+      <tr><td><code>file</code></td><td>음성·영상 파일, 최대 25MB</td></tr>
+      <tr><td><code>model</code></td><td><code>solar-transcribe</code> (<code>whisper-1</code>, <code>gpt-4o-transcribe</code>로 보내도 됩니다)</td></tr>
+      <tr><td><code>language</code></td><td>ko, en, ja, zh, de, fr, es, it, pt, nl, pl, el, vi, ar · 생략하면 자동 감지</td></tr>
+      <tr><td><code>prompt</code></td><td>보정에 쓸 용어 힌트</td></tr>
+      <tr><td><code>response_format</code></td><td><code>json</code>(기본), <code>text</code>, <code>verbose_json</code>(구간별 시간), <code>srt</code>, <code>vtt</code></td></tr>
+      <tr><td><code>correction</code></td><td><code>false</code>로 보내면 Solar 보정을 건너뜁니다. 보정은 보낸 키로 solar-mini-4-5를 호출합니다.</td></tr>
+    </table>
+    <p class="muted">인식 모델: Cohere Transcribe 2 (Apache 2.0) · 보정 모델: Upstage solar-mini-4-5</p>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

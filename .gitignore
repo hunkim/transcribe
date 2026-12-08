@@ -1,0 +1,10 @@
+web/target/
+*.build
+__pycache__/
+.DS_Store
+.env
+*.key
+test_keys
+*.wav
+*.mp3
+*.m4a

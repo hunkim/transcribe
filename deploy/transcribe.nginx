@@ -1,0 +1,56 @@
+# Solar Transcribe (transcribe.toy.x.upstage.ai) -> voice GPU host (via transcribe-tunnel.service on 127.0.0.1:8630)
+# The ALB appends the client as "ip:port" in the LAST X-Forwarded-For entry; strip the port.
+map $http_x_forwarded_for $transcribe_client {
+    "~\[(?<t6>[0-9a-fA-F:]+)\](:\d+)?\s*$"        $t6;
+    "~(?<t4>\d+\.\d+\.\d+\.\d+)(:\d+)?\s*$"       $t4;
+    "~(?<traw>[^,\s]+)\s*$"                       $traw;
+    default                                       $remote_addr;
+}
+limit_req_zone  $transcribe_client zone=transcribe_api:10m rate=3r/s;
+limit_conn_zone $transcribe_client zone=transcribe_conn:10m;
+
+server {
+    listen 30003;
+    listen [::]:30003;
+    server_name transcribe.toy.x.upstage.ai;
+
+    client_max_body_size 1k;
+    client_body_timeout 10s;
+    client_header_timeout 10s;
+    limit_conn transcribe_conn 10;
+    gzip on; gzip_proxied any; gzip_types text/css application/javascript text/javascript application/json;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Connection "";
+    proxy_hide_header X-Powered-By;
+
+    # OpenAI-compatible speech-to-text. Auth is a key header, checked by the app. Uploads up to 25 MB.
+    location = /v1/audio/transcriptions {
+        limit_except POST { deny all; }
+        limit_req zone=transcribe_api burst=10 nodelay;
+        limit_req_status 429;
+        client_max_body_size 26m;
+        client_body_timeout 120s;
+        proxy_request_buffering off;
+        proxy_read_timeout 330s;
+        proxy_send_timeout 330s;
+        proxy_pass http://127.0.0.1:8630;
+    }
+    location = /v1/models {
+        limit_except GET { deny all; }
+        limit_req zone=transcribe_api burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8630;
+    }
+    location = / {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8630;
+    }
+    location /static/ {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8630;
+    }
+    location / { return 404; }
+}

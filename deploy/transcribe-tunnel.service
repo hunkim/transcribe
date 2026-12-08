@@ -1,0 +1,20 @@
+# /etc/systemd/system/transcribe-tunnel.service on sun.
+# Forwards sun:127.0.0.1:8630 -> voice:127.0.0.1:8630 with a forward-only key. On voice, the key is
+#   restrict,port-forwarding,permitopen="127.0.0.1:8630",command="/bin/false" ssh-ed25519 ... transcribe-tunnel@sun
+[Unit]
+Description=SSH tunnel to Solar Transcribe on the voice GPU host (forward-only key)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=<PROXY_USER>
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/<PROXY_USER>/.ssh/voice_tunnel_known_hosts -i /home/<PROXY_USER>/.ssh/transcribe_tunnel -L 127.0.0.1:8630:127.0.0.1:8630 <GPU_USER>@<GPU_HOST>
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target
