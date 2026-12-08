@@ -107,6 +107,11 @@ section.block { padding: 72px 0; }
 .rec-label { font-weight: 600; font-size: 16px; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .rec-sub { font-size: 13px; color: var(--ink-3); }
 kbd { font-size: 11.5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; background: var(--card); }
+.live-tag { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--accent); margin-bottom: 14px; }
+.live-tag b { width: 8px; height: 8px; border-radius: 50%; background: #e5362b; animation: blink 1.1s ease-in-out infinite; }
+.live-tag.polish b { background: var(--accent); }
+@keyframes blink { 50% { opacity: .25; } }
+.legend { font-size: 13px; color: var(--ink-3); margin-top: 18px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
 .transcript .w { opacity: 0; animation: word .35s ease forwards; }
 @keyframes word { from { opacity: 0; filter: blur(3px); } to { opacity: 1; filter: none; } }
 @media (prefers-reduced-motion: reduce) { .transcript .w { animation: none; opacity: 1; } .recording .mic::after { animation: none; } }
@@ -135,6 +140,8 @@ details.own .field { margin-top: 12px; }
 
 .out { display: flex; flex-direction: column; min-height: 520px; }
 .out-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.out-head .live-tag { margin-bottom: 0; }
+.out-head .live-tag b { animation: none; }
 .seg-tabs { display: inline-flex; background: var(--bg-sunk); border-radius: 999px; padding: 3px; }
 .seg-tabs button { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; font-size: 13.5px; cursor: pointer; color: var(--ink-2); }
 .seg-tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 550; }

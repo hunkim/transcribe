@@ -54,7 +54,7 @@
     <header>
       <p class="kicker">체험</p>
       <h2>내 목소리로 바로 확인</h2>
-      <p>마이크 버튼을 누르고 말한 뒤 멈추면 바로 글이 나옵니다. 키 없이 하루 10번까지 쓸 수 있습니다.</p>
+      <p>마이크 버튼을 누르고 말하면 글이 따라 나오고, 멈추면 Solar가 다듬습니다. 키 없이 하루 10번까지 쓸 수 있습니다.</p>
     </header>
     <div class="card play">
       <div class="in">
@@ -65,7 +65,7 @@
             <svg class="i-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.2"/></svg>
           </button>
           <p class="rec-label" id="recLabel">눌러서 말하기</p>
-          <p class="rec-sub" id="recSub">멈추면 바로 글로 바뀝니다 · <kbd>Space</kbd></p>
+          <p class="rec-sub" id="recSub">말하는 대로 글이 나옵니다 · <kbd>Space</kbd></p>
         </div>
         <div class="drop" id="drop" role="button" tabindex="0" aria-describedby="dropHint">
           <strong id="dropText">또는 오디오 파일 올리기</strong>
@@ -111,21 +111,22 @@
       <div class="out" id="out">
         <div class="empty" id="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>
-          <p id="emptyText">말하면 여기에 글이 나옵니다. 보정 전후를 나란히 비교할 수 있습니다.</p>
+          <p id="emptyText">말하면 여기에 글이 나옵니다. Solar가 고친 곳은 색으로 표시됩니다.</p>
+        </div>
+        <div id="live" hidden>
+          <p class="live-tag" id="liveTag"><b></b><span>듣는 중</span></p>
+          <p id="liveText" class="transcript"></p>
         </div>
         <div id="result" hidden>
           <div class="out-head">
-            <div class="seg-tabs" role="tablist" aria-label="결과 보기 방식">
-              <button type="button" role="tab" data-view="text" aria-selected="true">본문</button>
-              <button type="button" role="tab" data-view="cmp" aria-selected="false">보정 비교</button>
-            </div>
+            <p class="live-tag polish" id="resTag"><b></b><span>Solar 보정 결과</span></p>
             <div class="sp">
               <button id="copy" type="button" class="btn small">복사</button>
               <button id="srt" type="button" class="btn small">SRT 저장</button>
             </div>
           </div>
           <p id="text" class="transcript"></p>
-          <div id="cmp" class="cmp" hidden></div>
+          <p class="legend" id="legend" hidden><span><mark class="del">인식 원본</mark> → <mark class="add">Solar가 고친 말</mark></span></p>
         </div>
         <div class="meta" id="meta" hidden></div>
       </div>

@@ -304,7 +304,7 @@ Correction adds about one to several seconds depending on the number of segments
 - Uploaded audio and transcripts are not stored. They exist in memory and a temporary file during processing.
 - Logs record file size, audio length, segment count, timings and the first 10 characters of the key's hash.
 - With correction on, the transcript text (not the audio) is sent to the Upstage Solar API.
-- `POST /v1/demo/transcriptions` and `GET /v1/demo/quota` serve the demo web page only (same-origin browser requests, 10 per day per address, 10 MB, 10 minutes). Do not use them from code; use `/v1/audio/transcriptions` with a key.
+- `POST /v1/demo/transcriptions`, `POST /v1/demo/partial` (live preview while recording) and `GET /v1/demo/quota` serve the demo web page only (same-origin browser requests, 10 per day per address, 10 MB, 10 minutes). Do not use them from code; use `/v1/audio/transcriptions` with a key.
 
 ## Recipes
 

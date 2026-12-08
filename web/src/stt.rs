@@ -44,6 +44,12 @@ const DEMO_TOTAL_PER_DAY: usize = 500;
 const DEMO_MAX_BYTES: usize = 10 << 20;
 const DEMO_MAX_AUDIO_S: f64 = 600.0;
 const DAY: Duration = Duration::from_secs(24 * 3600);
+/// Live preview while the demo page records: recognition only (no Solar call, so no key is spent), short audio,
+/// its own small concurrency so it never takes a slot from API callers.
+const PARTIAL_MAX_BYTES: usize = 4 << 20;
+const PARTIAL_PER_MIN: usize = 40;
+const PARTIAL_PER_DAY: usize = 800;
+const PARTIAL_INFLIGHT: usize = 2;
 
 const CORRECT_SYSTEM: &str = "You fix speech-recognition errors in one segment of a transcript. You get optional hints \
 (topic and correct spellings of terms), the previous context, and the segment. Replace only words the recognizer clearly got wrong: \
@@ -88,6 +94,18 @@ fn solar() -> &'static reqwest::Client {
 fn inflight() -> &'static Semaphore {
     static S: OnceLock<Semaphore> = OnceLock::new();
     S.get_or_init(|| Semaphore::new(INFLIGHT))
+}
+
+fn partial_inflight() -> &'static Semaphore {
+    static S: OnceLock<Semaphore> = OnceLock::new();
+    S.get_or_init(|| Semaphore::new(PARTIAL_INFLIGHT))
+}
+
+/// True for a request made by this site's own page: browsers set Sec-Fetch-Site themselves, and another
+/// site cannot send the custom header without CORS, which we never grant.
+fn from_demo_page(h: &HeaderMap) -> bool {
+    let hv = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("");
+    hv("sec-fetch-site") == "same-origin" && hv("x-demo") == "1"
 }
 
 struct Form {
@@ -267,8 +285,7 @@ async fn demo(State(app): State<Arc<App>>, req: Request) -> Response {
     let Some(key) = app.demo_key.clone() else {
         return api_err(503, "demo_unavailable", "The keyless demo is not enabled; use /v1/audio/transcriptions with your Upstage API key.");
     };
-    let hv = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    if hv("sec-fetch-site") != "same-origin" || hv("x-demo") != "1" {
+    if !from_demo_page(&h) {
         return api_err(403, "demo_only", "This endpoint serves the demo page only. Use POST /v1/audio/transcriptions with your Upstage API key.");
     }
     let ip = client_ip(&h);
@@ -287,6 +304,41 @@ async fn demo(State(app): State<Arc<App>>, req: Request) -> Response {
         resp.headers_mut().insert("x-demo-remaining", v);
     }
     resp
+}
+
+/// `POST /v1/demo/partial`: what has been said so far, for the live preview while the demo page is recording.
+/// The page sends the recording-so-far every couple of seconds; only the recognizer runs. It does not count
+/// against the daily demo quota (the final, corrected request does) but has its own per-address limits.
+async fn partial(State(app): State<Arc<App>>, req: Request) -> Response {
+    let h = req.headers().clone();
+    if !from_demo_page(&h) {
+        return api_err(403, "demo_only", "This endpoint serves the demo page only. Use POST /v1/audio/transcriptions with your Upstage API key.");
+    }
+    let ip = client_ip(&h);
+    if !app.limiter.allow(&format!("partial:{ip}"), PARTIAL_PER_MIN, Duration::from_secs(60))
+        || !app.limiter.allow(&format!("partial-day:{ip}"), PARTIAL_PER_DAY, DAY)
+    {
+        return api_err(429, "rate_limit_exceeded", "Too many live previews; the final transcription still works.");
+    }
+    let f = match read_form(req, PARTIAL_MAX_BYTES).await {
+        Ok(f) => f,
+        Err((code, status, msg)) => return api_err(code, status, &msg),
+    };
+    let Ok(_permit) = partial_inflight().try_acquire() else {
+        return api_err(429, "too_many_requests", "busy");
+    };
+    let mut url = format!("{ASR_WORKER}/transcribe");
+    if !f.language.is_empty() {
+        url.push_str(&format!("?language={}", f.language));
+    }
+    match worker().post(&url).body(f.file).send().await {
+        Ok(r) if r.status().is_success() => match r.json::<WorkerOut>().await {
+            Ok(o) => json(&json!({"text": o.segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" "), "duration": o.duration})),
+            Err(_) => api_err(502, "transcription_failed", "invalid worker response"),
+        },
+        Ok(r) if r.status().as_u16() == 400 => api_err(400, "invalid_request_error", "audio could not be decoded yet"),
+        _ => api_err(503, "service_unavailable", "The transcription worker is not available right now."),
+    }
 }
 
 /// Transcribe, correct and format one upload. `max_audio_s` caps the audio length (demo only).
@@ -357,6 +409,7 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/audio/transcriptions", post(transcribe).layer(DefaultBodyLimit::disable())) // capped while reading
         .route("/v1/demo/transcriptions", post(demo).layer(DefaultBodyLimit::disable()))
+        .route("/v1/demo/partial", post(partial).layer(DefaultBodyLimit::disable()))
         .route("/v1/demo/quota", get(demo_quota))
         .route("/v1/models", get(models))
 }

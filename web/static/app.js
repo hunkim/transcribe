@@ -124,8 +124,41 @@
     };
     raf = requestAnimationFrame(loop);
   }
+  // ---- live preview: while recording, the audio so far is recognized every couple of seconds ----
+  let liveText = "", liveTimer = 0, liveBusy = false;
+  const LIVE_MAX_S = 120; // each pass re-reads the whole recording, so stop previewing long ones
+  function showLive(text) {
+    const old = liveText.split(/\s+/).filter(Boolean), now = text.split(/\s+/).filter(Boolean), p = $("liveText");
+    let same = 0;
+    while (same < old.length && same < now.length && old[same] === now[same]) same++;
+    p.textContent = now.slice(0, same).join(" ");
+    now.slice(same).forEach((w, i) => { // only the new or revised words fade in
+      if (p.childNodes.length) p.append(" ");
+      const sp = el("span", "w", w);
+      sp.style.animationDelay = `${i * 40}ms`;
+      p.append(sp);
+    });
+    liveText = text;
+    $("empty").hidden = true; $("live").hidden = false;
+  }
+  function liveTag(msg, polish) { $("liveTag").lastChild.textContent = msg; $("liveTag").classList.toggle("polish", !!polish); }
+  async function livePass() {
+    const mine = recorder;
+    if (!mine || liveBusy || !chunks.length) return;
+    if ((performance.now() - recStart) / 1000 > LIVE_MAX_S) { if (liveText) liveTag("듣는 중 · 긴 녹음은 멈춘 뒤 전체가 나옵니다"); return; }
+    liveBusy = true;
+    try {
+      const fd = new FormData();
+      fd.append("file", new Blob(chunks, { type: mine.mimeType || "audio/webm" }), "live");
+      if ($("lang").value) fd.append("language", $("lang").value);
+      const r = await fetch("/v1/demo/partial", { method: "POST", headers: { "X-Demo": "1" }, body: fd });
+      if (r.ok && recorder === mine) { const d = await r.json(); if (d.text) showLive(d.text); }
+    } catch {}
+    liveBusy = false;
+  }
+
   function listening(msg, spin) {
-    $("result").hidden = true; $("meta").hidden = true; $("empty").hidden = false;
+    $("result").hidden = true; $("meta").hidden = true; $("empty").hidden = false; $("live").hidden = true;
     const p = $("emptyText");
     p.textContent = "";
     if (spin) p.append(el("span", "spinner"));
@@ -142,10 +175,10 @@
     actx = new (window.AudioContext || window.webkitAudioContext)();
     analyser = actx.createAnalyser(); analyser.fftSize = 1024;
     actx.createMediaStreamSource(stream).connect(analyser);
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => chunks.push(e.data);
+    try { recorder = new MediaRecorder(stream, { audioBitsPerSecond: 32000 }); } catch { recorder = new MediaRecorder(stream); }
+    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(raf); clearInterval(liveTimer);
       stream.getTracks().forEach((t) => t.stop());
       actx.close();
       const type = recorder.mimeType || "audio/webm", sec = (performance.now() - recStart) / 1000;
@@ -158,7 +191,8 @@
       if (setAudio(new Blob(chunks, { type }), "녹음." + (type.includes("mp4") ? "m4a" : "webm"), true)) run();
     };
     recStart = performance.now();
-    recorder.start();
+    recorder.start(1000); // a chunk every second, so the live preview has something to send
+    liveText = ""; liveTag("듣는 중"); liveTimer = setInterval(livePass, 2000);
     box.classList.add("recording");
     $("rec").setAttribute("aria-label", "녹음 끝내고 전사하기");
     $("recSub").hidden = true;
@@ -186,11 +220,25 @@
     });
   }
 
-  function show(view) {
-    document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
-    $("text").hidden = view !== "text"; $("cmp").hidden = view !== "cmp";
+  // The result is one text: the corrected transcript, with each replaced word shown struck through just
+  // before the word Solar put in its place.
+  function renderResult(box, segs) {
+    box.textContent = "";
+    segs.forEach((sg) => {
+      if (sg.raw == null) { if (box.childNodes.length) box.append(" "); return box.append(sg.text); }
+      const a = sg.raw.split(/\s+/).filter(Boolean), b = sg.text.split(/\s+/).filter(Boolean);
+      const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+      for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      const put = (w, cls) => { if (box.childNodes.length) box.append(" "); box.append(cls ? el("mark", cls, w) : w); };
+      let i = 0, j = 0;
+      while (i < a.length || j < b.length) {
+        if (i < a.length && j < b.length && a[i] === b[j]) { put(b[j]); i++; j++; }
+        else if (i < a.length && (j === b.length || dp[i + 1][j] >= dp[i][j + 1])) put(a[i++], "del");
+        else put(b[j++], "add");
+      }
+    });
   }
-  document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 
   async function run() {
     if (!blob || busy) return;
@@ -204,7 +252,8 @@
     if (!$("fix").checked) fd.append("correction", "false");
     $("go").disabled = true;
     $("status").className = "status"; $("status").textContent = "";
-    listening("글로 옮기는 중…", true);
+    const hadLive = !$("live").hidden && !!liveText;
+    if (hadLive) liveTag("Solar가 다듬는 중…", true); else listening("글로 옮기는 중…", true);
     box.classList.add("busy");
     const t0 = performance.now();
     try {
@@ -224,16 +273,20 @@
       }
       last = d;
       const took = (performance.now() - t0) / 1000, segs = d.segments.map((s) => ({ start: s.start, end: s.end, text: s.text, raw: s.raw_text }));
-      if (d.text) reveal($("text"), d.text); else $("text").textContent = "(말소리를 찾지 못했습니다)";
-      renderCompare($("cmp"), segs);
+      const changed = d.correction.segments_changed > 0;
+      if (!d.text) $("text").textContent = "(말소리를 찾지 못했습니다)";
+      else if (changed) renderResult($("text"), segs);
+      else if (hadLive) $("text").textContent = d.text;
+      else reveal($("text"), d.text);
+      $("legend").hidden = !changed;
+      $("resTag").lastChild.textContent = !d.correction.applied ? "인식 결과 (보정 끔)" : changed ? `Solar 보정 결과 · ${d.correction.segments_changed}곳 고침` : "Solar 보정 결과 · 고칠 곳 없음";
       const meta = $("meta");
       meta.textContent = "";
       const item = (k, v) => { const s = el("span"); s.append(k + " ", el("b", "", v)); meta.append(s); };
       item("길이", clock(d.duration)); item("걸린 시간", `${took.toFixed(1)}초`); item("속도", `${Math.round(d.duration / took)}×`);
       item("보정", d.correction.applied ? `${d.correction.segments_changed}개 구간` : "끔");
       meta.hidden = false;
-      $("empty").hidden = true; $("result").hidden = false;
-      show(d.correction.segments_changed ? "cmp" : "text");
+      $("empty").hidden = true; $("live").hidden = true; $("result").hidden = false;
       status("");
       // on a narrow screen the result sits below the controls: bring it into view
       if (matchMedia("(max-width: 900px)").matches) $("out").scrollIntoView({ block: "start", behavior: "smooth" });
