@@ -7,7 +7,9 @@ mkdir -p ~/transcribe/logs
 if ! curl -fsS -o /dev/null --max-time 5 "http://$ADDR/health"; then
   # anchored on the live address so the smoke-test binary (transcribe.build) and transcribe.prev are never matched
   pkill -f "^$HOME/transcribe/bin/transcribe -addr $ADDR" ; sleep 1
-  cd ~/transcribe && setsid nohup ~/transcribe/bin/transcribe -addr $ADDR -root ~/transcribe >> ~/transcribe/logs/server.log 2>&1 < /dev/null &
+  # ~/transcribe/.env (mode 600, not in the repo) holds UPSTAGE_API_KEY for the keyless demo; only the server gets it
+  cd ~/transcribe && ( [ -f ~/transcribe/.env ] && { set -a; . ~/transcribe/.env; set +a; }
+    exec setsid nohup ~/transcribe/bin/transcribe -addr $ADDR -root ~/transcribe >> ~/transcribe/logs/server.log 2>&1 < /dev/null ) &
   echo "$(date -u +%FT%TZ) server started"
 fi
 # ASR worker (Cohere Transcribe 2, ~5 GB of GPU memory). It runs the copy installed by autodeploy.

@@ -6,6 +6,8 @@
 //!   misheard terms ("쉐프" -> "shape") are fixed from what the talk is about. The caller's own Upstage key pays
 //!   for that call; `correction=false` skips it, and any failure falls back to the raw transcript.
 //! - Output formats follow OpenAI: json, text, verbose_json, srt, vtt.
+//! - `POST /v1/demo/transcriptions` is the same pipeline for the demo page only: no key from the visitor (the
+//!   server's own Upstage key pays), a few requests per address per day, smaller files.
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -21,7 +23,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 
-use crate::util::{api_err, json, log};
+use crate::util::{api_err, client_ip, json, log};
 use crate::App;
 
 const ASR_WORKER: &str = "http://127.0.0.1:8623";
@@ -36,11 +38,22 @@ const INFLIGHT: usize = 3;
 const CORRECT_PARALLEL: usize = 6;
 const CONTEXT_CHARS: usize = 500;
 const MAX_HINT_CHARS: usize = 1000;
+/// Keyless demo (the demo page only): per address and in total per day, with smaller inputs than the API.
+pub const DEMO_PER_DAY: usize = 10;
+const DEMO_TOTAL_PER_DAY: usize = 500;
+const DEMO_MAX_BYTES: usize = 10 << 20;
+const DEMO_MAX_AUDIO_S: f64 = 600.0;
+const DAY: Duration = Duration::from_secs(24 * 3600);
 
-const CORRECT_SYSTEM: &str = "You fix speech-recognition errors in a transcript. You get the previous context and one new segment. \
-Correct only words that were clearly misrecognized (wrong homophones, garbled technical terms, names, numbers), using the context \
-and any hints. Do not rephrase, summarize, translate, add or remove content, and keep fillers and the original language. \
-If nothing is wrong, return the segment unchanged. Output only the corrected segment, nothing else.";
+const CORRECT_SYSTEM: &str = "You fix speech-recognition errors in one segment of a transcript. You get optional hints \
+(topic and correct spellings of terms), the previous context, and the segment. Replace only words the recognizer clearly got wrong: \
+garbled technical terms, names, numbers, wrong homophones. When a word sounds like a term in the hints, spell it as the hints do, \
+but never put a hint term in place of a word that does not sound like it, and never swap a word for its translation or a synonym \
+(keep letters, symbols and variable names such as x, e, W as they are). \
+This is a verbatim transcript of spontaneous speech: keep repetitions, false starts, self-corrections, fillers, word order, \
+sentence endings and punctuation exactly as they are, even when the sentence is ungrammatical or confusing. \
+Never rephrase, tidy up, summarize, translate, add or remove words. Most segments need no change or only one or two word swaps. \
+If nothing is clearly wrong, return the segment unchanged. Output only the segment, nothing else.";
 
 #[derive(Deserialize)]
 struct WorkerSeg {
@@ -86,7 +99,7 @@ struct Form {
     correction: bool,
 }
 
-async fn read_form(req: Request) -> Result<Form, (u16, &'static str, String)> {
+async fn read_form(req: Request, max_bytes: usize) -> Result<Form, (u16, &'static str, String)> {
     let bad = |m: &str| (400, "invalid_request_error", m.to_string());
     let mut mp = Multipart::from_request(req, &()).await.map_err(|_| bad("expected multipart/form-data with a 'file' field"))?;
     let mut f = Form { file: Bytes::new(), model: String::new(), language: String::new(), prompt: String::new(), format: "json".into(), correction: true };
@@ -95,8 +108,8 @@ async fn read_form(req: Request) -> Result<Form, (u16, &'static str, String)> {
         if name == "file" {
             let mut buf = Vec::new();
             while let Some(c) = field.chunk().await.map_err(|_| bad("upload was interrupted"))? {
-                if buf.len() + c.len() > MAX_UPLOAD_BYTES {
-                    return Err((413, "payload_too_large", "audio files must be at most 25 MB".into()));
+                if buf.len() + c.len() > max_bytes {
+                    return Err((413, "payload_too_large", format!("audio files must be at most {} MB", max_bytes >> 20)));
                 }
                 buf.extend_from_slice(&c);
             }
@@ -142,13 +155,30 @@ fn tail(s: &str, n: usize) -> &str {
     &s[i..]
 }
 
+/// How many whitespace-separated words differ between `a` and `b` (longest common subsequence), and the
+/// word count of `a`. A real correction swaps a few words; a rewrite changes many.
+fn words_changed(a: &str, b: &str) -> (usize, usize) {
+    let (x, y): (Vec<&str>, Vec<&str>) = (a.split_whitespace().collect(), b.split_whitespace().collect());
+    let mut prev = vec![0usize; y.len() + 1];
+    for xi in &x {
+        let mut cur = vec![0usize; y.len() + 1];
+        for (j, yj) in y.iter().enumerate() {
+            cur[j + 1] = if xi == yj { prev[j] + 1 } else { cur[j].max(prev[j + 1]) };
+        }
+        prev = cur;
+    }
+    (x.len().max(y.len()) - prev[y.len()], x.len())
+}
+
 /// One Solar call for one segment. Returns None on any failure or when the answer is not a plausible correction
-/// (empty, or its length is far from the original), so the caller keeps the raw text.
+/// (empty, its length is far from the original, or it rewrote the sentence instead of swapping a few words),
+/// so the caller keeps the raw text.
 async fn correct_one(key: &str, context: &str, hints: &str, seg: &str) -> Option<String> {
-    let mut user = format!("<context>\n{}\n</context>\n", if context.is_empty() { "(start of recording)" } else { context });
+    let mut user = String::new();
     if !hints.is_empty() {
         user.push_str(&format!("<hints>\n{hints}\n</hints>\n"));
     }
+    user.push_str(&format!("<context>\n{}\n</context>\n", if context.is_empty() { "(start of recording)" } else { context }));
     user.push_str(&format!("<segment>\n{seg}\n</segment>"));
     let body = json!({"model": SOLAR_MODEL, "temperature": 0, "messages": [
         {"role": "system", "content": CORRECT_SYSTEM}, {"role": "user", "content": user}]});
@@ -160,6 +190,10 @@ async fn correct_one(key: &str, context: &str, hints: &str, seg: &str) -> Option
     let out = v["choices"][0]["message"]["content"].as_str()?.trim().to_string();
     let (a, b) = (seg.chars().count() as f64, out.chars().count() as f64);
     if out.is_empty() || b < a * 0.6 || b > a * 1.5 + 10.0 {
+        return None;
+    }
+    let (changed, words) = words_changed(seg, &out);
+    if changed > (words / 5).max(3) {
         return None;
     }
     Some(out)
@@ -208,11 +242,55 @@ async fn transcribe(State(app): State<Arc<App>>, req: Request) -> Response {
         Ok(c) => c,
         Err(r) => return r,
     };
-    let (owner, key) = (caller.owner, caller.key);
-    let f = match read_form(req).await {
+    let f = match read_form(req, MAX_UPLOAD_BYTES).await {
         Ok(f) => f,
         Err((code, status, msg)) => return api_err(code, status, &msg),
     };
+    run(&caller.owner, &caller.key, f, None).await
+}
+
+fn demo_left(app: &App, h: &HeaderMap) -> usize {
+    DEMO_PER_DAY.saturating_sub(app.limiter.count(&format!("demo:{}", client_ip(h)), DAY))
+}
+
+/// `GET /v1/demo/quota`: how many keyless demo requests this address has left today.
+async fn demo_quota(State(app): State<Arc<App>>, h: HeaderMap) -> Response {
+    json(&json!({"enabled": app.demo_key.is_some(), "limit": DEMO_PER_DAY, "remaining": demo_left(&app, &h),
+        "max_file_mb": DEMO_MAX_BYTES >> 20, "max_audio_seconds": DEMO_MAX_AUDIO_S}))
+}
+
+/// `POST /v1/demo/transcriptions`: the demo page's keyless try-it. Only same-origin browser requests are taken
+/// (browsers set Sec-Fetch-Site themselves and other sites cannot send the custom header without CORS), and
+/// each address gets a few per day; API users bring their own key to /v1/audio/transcriptions.
+async fn demo(State(app): State<Arc<App>>, req: Request) -> Response {
+    let h = req.headers().clone();
+    let Some(key) = app.demo_key.clone() else {
+        return api_err(503, "demo_unavailable", "The keyless demo is not enabled; use /v1/audio/transcriptions with your Upstage API key.");
+    };
+    let hv = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    if hv("sec-fetch-site") != "same-origin" || hv("x-demo") != "1" {
+        return api_err(403, "demo_only", "This endpoint serves the demo page only. Use POST /v1/audio/transcriptions with your Upstage API key.");
+    }
+    let ip = client_ip(&h);
+    if !app.limiter.allow(&format!("demo:{ip}"), DEMO_PER_DAY, DAY) {
+        return api_err(429, "demo_quota_exceeded", &format!("The free demo allows {DEMO_PER_DAY} transcriptions per day. Use your own Upstage API key for more."));
+    }
+    if !app.limiter.allow("demo:all", DEMO_TOTAL_PER_DAY, DAY) {
+        return api_err(429, "demo_quota_exceeded", "The free demo has reached today's total limit. Use your own Upstage API key.");
+    }
+    let f = match read_form(req, DEMO_MAX_BYTES).await {
+        Ok(f) => f,
+        Err((code, status, msg)) => return api_err(code, status, &msg),
+    };
+    let mut resp = run("demo", &key, f, Some(DEMO_MAX_AUDIO_S)).await;
+    if let Ok(v) = HeaderValue::from_str(&demo_left(&app, &h).to_string()) {
+        resp.headers_mut().insert("x-demo-remaining", v);
+    }
+    resp
+}
+
+/// Transcribe, correct and format one upload. `max_audio_s` caps the audio length (demo only).
+async fn run(owner: &str, key: &str, f: Form, max_audio_s: Option<f64>) -> Response {
     let Ok(_permit) = inflight().try_acquire() else {
         return api_err(429, "too_many_requests", "The transcription service is busy; try again in a moment.");
     };
@@ -233,10 +311,13 @@ async fn transcribe(State(app): State<Arc<App>>, req: Request) -> Response {
         }
         _ => return api_err(503, "service_unavailable", "The transcription worker is not available right now. Try again shortly."),
     };
+    if max_audio_s.is_some_and(|m| out.duration > m) {
+        return api_err(400, "audio_too_long", "The free demo takes audio up to 10 minutes. Use your own Upstage API key for longer files.");
+    }
     let asr_s = t0.elapsed().as_secs_f64();
     let mut segs: Vec<Seg> = out.segments.into_iter().map(|s| Seg { start: s.start, end: s.end, text: s.text.clone(), raw: s.text }).collect();
     let corrected = f.correction && !segs.is_empty();
-    let changed = if corrected { correct(&key, &f.prompt, &mut segs).await } else { 0 };
+    let changed = if corrected { correct(key, &f.prompt, &mut segs).await } else { 0 };
     log(format!("stt owner={} bytes={bytes} audio={:.1}s segs={} asr={asr_s:.2}s total={:.2}s corrected={corrected} changed={changed} fmt={}",
         &owner[..owner.len().min(10)], out.duration, segs.len(), t0.elapsed().as_secs_f64(), f.format));
 
@@ -275,6 +356,8 @@ async fn models(State(app): State<Arc<App>>, h: HeaderMap) -> Response {
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/audio/transcriptions", post(transcribe).layer(DefaultBodyLimit::disable())) // capped while reading
+        .route("/v1/demo/transcriptions", post(demo).layer(DefaultBodyLimit::disable()))
+        .route("/v1/demo/quota", get(demo_quota))
         .route("/v1/models", get(models))
 }
 
@@ -286,6 +369,13 @@ mod tests {
     fn stamps() {
         assert_eq!(stamp(3661.5, ','), "01:01:01,500");
         assert_eq!(stamp(0.0, '.'), "00:00:00.000");
+    }
+
+    #[test]
+    fn rewrites_are_told_from_word_swaps() {
+        assert_eq!(words_changed("a b c d", "a x c d"), (1, 4));
+        assert_eq!(words_changed("a b c d", "a b c d"), (0, 4));
+        assert_eq!(words_changed("a b c d e", "e d c b a").0, 4);
     }
 
     #[test]

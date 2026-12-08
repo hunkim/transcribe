@@ -3,114 +3,249 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Solar Transcribe</title>
+<title>Solar Transcribe · 문맥까지 고치는 음성 인식 API</title>
+<meta name="description" content="실시간의 수백 배 속도로 받아쓰고, Solar가 앞뒤 문맥으로 잘못 들은 단어를 고칩니다. OpenAI 호환 음성 인식 API.">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/markdown" href="/llms.txt" title="llms.txt">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/site.js"></script>
 </head>
 <body>
+<div class="nav">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>
+      Solar Transcribe
+    </a>
+    <nav aria-label="주요 메뉴">
+      <a href="#try">체험</a>
+      <a href="#samples" class="hide-m">샘플</a>
+      <a href="#how" class="hide-m">원리</a>
+      <a href="/docs">API 문서</a>
+      <button class="icon-btn" id="theme" type="button" aria-label="밝게/어둡게 바꾸기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+      </button>
+    </nav>
+  </div>
+</div>
+
 <main>
-  <header>
-    <h1>Solar Transcribe</h1>
-    <p class="lede">음성을 글로 바꾸고, Solar가 앞뒤 맥락을 보고 잘못 들은 단어를 고칩니다. OpenAI 전사 API와 호환됩니다.</p>
-  </header>
-
-  <section class="card">
-    <h2>직접 해 보기</h2>
-    <label class="field">
-      <span>Upstage API 키</span>
-      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="up_…">
-      <small>키는 이 브라우저 탭에만 보관되고, 탭을 닫으면 사라집니다. <a href="https://console.upstage.ai/api-keys" target="_blank" rel="noopener">키 발급받기 ↗</a></small>
-    </label>
-
-    <div id="drop" class="drop" tabindex="0" role="button" aria-label="음성 파일 선택">
-      <input id="file" type="file" accept="audio/*,video/*" hidden>
-      <p id="dropText">음성 파일을 여기에 끌어다 놓거나 눌러서 고르세요 <small>(mp3, wav, m4a, webm 등 · 최대 25MB)</small></p>
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow"><b></b> OpenAI 호환 음성 인식 API</p>
+    <h1>받아쓰고, <em>문맥으로</em> 고칩니다</h1>
+    <p class="lead">한 시간 녹음을 7초에 받아씁니다. 그다음 Solar가 앞 문장을 읽고 잘못 들은 용어를 바로잡습니다.</p>
+    <div class="cta">
+      <a class="btn primary" href="#try">키 없이 바로 해보기</a>
+      <a class="btn" href="/docs">API 문서</a>
     </div>
-    <div class="row">
-      <button id="rec" type="button" class="btn">● 마이크로 녹음</button>
-      <audio id="player" controls hidden></audio>
+    <div class="wave" id="wave" aria-hidden="true"></div>
+    <div class="stats">
+      <div><strong>497×</strong><span>60분 녹음 → 7.2초</span></div>
+      <div><strong>14개</strong><span>언어 · 한국어 포함</span></div>
+      <div><strong>1줄</strong><span>OpenAI SDK에서 base_url만 교체</span></div>
+      <div><strong>5가지</strong><span>출력 · json, text, srt, vtt, verbose_json</span></div>
     </div>
+  </div>
+</section>
 
-    <div class="grid">
-      <label class="field">
-        <span>언어</span>
-        <select id="lang">
-          <option value="">자동 감지</option>
-          <option value="ko" selected>한국어</option>
-          <option value="en">English</option>
-          <option value="ja">日本語</option>
-          <option value="zh">中文</option>
-          <option value="de">Deutsch</option>
-          <option value="fr">Français</option>
-          <option value="es">Español</option>
-          <option value="it">Italiano</option>
-          <option value="pt">Português</option>
-          <option value="nl">Nederlands</option>
-          <option value="pl">Polski</option>
-          <option value="el">Ελληνικά</option>
-          <option value="vi">Tiếng Việt</option>
-          <option value="ar">العربية</option>
-        </select>
-      </label>
-      <label class="field">
-        <span>용어 힌트 <small>(선택)</small></span>
-        <input id="hints" type="text" maxlength="1000" placeholder="예: 텐서, shape, reduce_mean, one_hot">
-      </label>
-    </div>
-    <label class="check"><input id="correct" type="checkbox" checked> Solar로 전사 오류 보정 <small>(내 키로 solar-mini-4-5를 호출합니다)</small></label>
-
-    <div class="row">
-      <button id="go" type="button" class="btn primary" disabled>전사하기</button>
-      <span id="status" role="status"></span>
-    </div>
-  </section>
-
-  <section id="result" class="card" hidden>
-    <div class="row between">
-      <h2>결과</h2>
-      <div class="row">
-        <span id="meta" class="muted"></span>
-        <button id="copy" type="button" class="btn small">복사</button>
-        <button id="srt" type="button" class="btn small">SRT 저장</button>
+<section class="block" id="try">
+  <div class="wrap">
+    <header>
+      <p class="kicker">체험</p>
+      <h2>내 목소리로 바로 확인</h2>
+      <p>파일을 올리거나 마이크로 녹음하세요. 키 없이 하루 10번까지 쓸 수 있습니다.</p>
+    </header>
+    <div class="card play">
+      <div class="in">
+        <div class="drop" id="drop" role="button" tabindex="0" aria-describedby="dropHint">
+          <strong id="dropText">오디오 파일 끌어다 놓기</strong>
+          <span id="dropHint">또는 눌러서 선택 · mp3, m4a, wav, mp4, webm · 10분, 10MB까지</span>
+          <input id="file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.flac,.ogg" hidden>
+        </div>
+        <div class="or">또는</div>
+        <button id="rec" type="button" class="btn">마이크로 녹음</button>
+        <audio id="player" controls hidden></audio>
+        <div class="grid2">
+          <div class="field">
+            <label for="lang">언어</label>
+            <select id="lang" class="input">
+              <option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option>
+              <option value="zh">中文</option><option value="">자동 감지</option><option value="de">Deutsch</option>
+              <option value="fr">Français</option><option value="es">Español</option><option value="it">Italiano</option>
+              <option value="pt">Português</option><option value="nl">Nederlands</option><option value="pl">Polski</option>
+              <option value="el">Ελληνικά</option><option value="vi">Tiếng Việt</option><option value="ar">العربية</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>문맥 보정</span>
+            <label class="switch"><input id="fix" type="checkbox" checked> Solar로 고치기</label>
+          </div>
+        </div>
+        <div class="field">
+          <label for="hints">용어 힌트 <small>(선택)</small></label>
+          <textarea id="hints" class="input" maxlength="1000" placeholder="예: 머신러닝 강의. 하이포시시스, 시그모이드, 러닝 레이트"></textarea>
+          <small>주제와 정확한 표기를 적어 주면 그 표기로 맞춥니다.</small>
+        </div>
+        <div class="go-row">
+          <button id="go" type="button" class="btn primary" disabled>전사하기</button>
+          <span class="quota" id="quota"></span>
+        </div>
+        <p id="status" class="status" role="status"></p>
+        <details class="own">
+          <summary>내 Upstage API 키로 제한 없이 쓰기</summary>
+          <div class="field">
+            <label for="key">Upstage API 키</label>
+            <input id="key" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="up_…">
+            <small>이 탭에만 보관되고 서버에 저장되지 않습니다. 25MB, 2시간까지 받습니다.</small>
+          </div>
+        </details>
+      </div>
+      <div class="out" id="out">
+        <div class="empty" id="empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>
+          <p>전사 결과가 여기에 나옵니다. 보정 전후를 나란히 비교할 수 있습니다.</p>
+        </div>
+        <div id="result" hidden>
+          <div class="out-head">
+            <div class="seg-tabs" role="tablist" aria-label="결과 보기 방식">
+              <button type="button" role="tab" data-view="text" aria-selected="true">본문</button>
+              <button type="button" role="tab" data-view="cmp" aria-selected="false">보정 비교</button>
+            </div>
+            <div class="sp">
+              <button id="copy" type="button" class="btn small">복사</button>
+              <button id="srt" type="button" class="btn small">SRT 저장</button>
+            </div>
+          </div>
+          <p id="text" class="transcript"></p>
+          <div id="cmp" class="cmp" hidden></div>
+        </div>
+        <div class="meta" id="meta" hidden></div>
       </div>
     </div>
-    <p id="text" class="transcript"></p>
-    <details id="segBox">
-      <summary>구간별 보기 <span id="changed" class="muted"></span></summary>
-      <ol id="segs" class="segs"></ol>
-    </details>
-  </section>
+  </div>
+</section>
 
-  <section class="card">
-    <h2>API로 쓰기</h2>
-    <p>OpenAI SDK에서 주소만 바꾸면 됩니다. 인증은 Upstage API 키입니다.</p>
-<pre><code>from openai import OpenAI
+<section class="block alt" id="samples">
+  <div class="wrap">
+    <header>
+      <p class="kicker">샘플</p>
+      <h2>실제 강의로 비교</h2>
+      <p>성킴(Sung Kim)의 「모두를 위한 딥러닝」 강의 일부를 이 API로 전사한 결과입니다. 왼쪽이 인식 원본, 오른쪽이 Solar 보정본입니다.</p>
+    </header>
+    <div class="pills" id="samplePills" role="tablist" aria-label="샘플 강의"></div>
+    <div class="card sample">
+      <div class="player">
+        <button class="pp" id="pp" type="button" aria-label="재생">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="ppIcon" d="M7 4.5v15l13-7.5z"/></svg>
+        </button>
+        <div class="info"><strong id="sTitle">불러오는 중…</strong><span id="sSub"></span></div>
+      </div>
+      <div class="bar" id="bar"><i id="barFill"></i></div>
+      <div class="times"><span id="tNow">0:00</span><span id="tEnd">0:00</span></div>
+      <div class="chips" id="sChips"></div>
+      <div class="cmp sync" id="sCmp"></div>
+      <p class="note">재생하면 지금 말하는 구간이 진해집니다. 구간을 누르면 그 위치부터 들을 수 있습니다. 보정은 확실히 잘못 들은 단어만 바꾸고 말투와 군말은 그대로 둡니다.</p>
+    </div>
+  </div>
+</section>
 
-client = OpenAI(api_key="UPSTAGE_API_KEY",
-                base_url="https://transcribe.toy.x.upstage.ai/v1")
+<section class="block" id="how">
+  <div class="wrap">
+    <header>
+      <p class="kicker">원리</p>
+      <h2>두 모델이 차례로 일합니다</h2>
+      <p>소리를 글자로 옮기는 일과 뜻이 통하게 고치는 일을 나눴습니다.</p>
+    </header>
+    <div class="steps">
+      <div class="card"><span class="n">01</span><h3>쉬는 곳에서 자릅니다</h3><p>긴 녹음을 말이 끊기는 곳에서 28초 이하 구간으로 나눕니다. 구간마다 시작과 끝 시간이 붙습니다.</p></div>
+      <div class="card"><span class="n">02</span><h3>한꺼번에 받아씁니다</h3><p>Cohere Transcribe 2가 여러 구간을 한 번에 처리합니다. 60분 녹음이 GPU 한 장에서 7초면 끝납니다.</p></div>
+      <div class="card"><span class="n">03</span><h3>문맥으로 고칩니다</h3><p>Solar Mini 4.5가 앞 500자와 힌트를 보고 구간마다 잘못 들은 단어만 바꿉니다. 문장을 다시 쓰면 그 수정은 버립니다.</p></div>
+    </div>
+    <table class="bench">
+      <thead><tr><th>녹음 길이</th><th>전사 시간</th><th>실시간 대비</th></tr></thead>
+      <tbody>
+        <tr><td>30초</td><td>1.40초</td><td>21×</td></tr>
+        <tr><td>10분</td><td>2.47초</td><td>243×</td></tr>
+        <tr><td>60분</td><td>7.24초</td><td>497×</td></tr>
+      </tbody>
+    </table>
+    <p class="note">RTX A6000 한 장에서 잰 인식 단계 시간입니다. 보정을 켜면 구간 수에 따라 1~수 초가 더해집니다.</p>
+  </div>
+</section>
+
+<section class="block alt" id="api">
+  <div class="wrap api-grid">
+    <div>
+      <p class="kicker">API</p>
+      <h2>쓰던 코드 그대로</h2>
+      <ul class="checks">
+        <li>OpenAI <code>audio.transcriptions</code>와 같은 요청과 응답</li>
+        <li>인증은 Upstage API 키 하나</li>
+        <li><code>prompt</code>에 용어를 적으면 그 표기로 보정</li>
+        <li><code>verbose_json</code>에 구간별 시간과 보정 전 원문 포함</li>
+        <li>에이전트용 <code>llms.txt</code>와 OpenAPI 명세 제공</li>
+      </ul>
+      <div class="links">
+        <a class="btn primary" href="/docs">API 문서 읽기</a>
+        <a class="btn" href="/llms.txt">llms.txt</a>
+        <a class="btn" href="/openapi.json">OpenAPI</a>
+      </div>
+    </div>
+    <div class="code" data-tabs>
+      <div class="code-head" role="tablist">
+        <button type="button" role="tab" data-tab="py" aria-selected="true">Python</button>
+        <button type="button" role="tab" data-tab="js" aria-selected="false">Node.js</button>
+        <button type="button" role="tab" data-tab="curl" aria-selected="false">curl</button>
+        <button type="button" class="copy">복사</button>
+      </div>
+<pre data-pane="py"><code>from openai import OpenAI
+
+client = OpenAI(
+    api_key="UPSTAGE_API_KEY",
+    base_url="https://transcribe.toy.x.upstage.ai/v1",
+)
 
 r = client.audio.transcriptions.create(
     model="solar-transcribe",
-    file=open("talk.m4a", "rb"),
-    language="ko",                    # 생략하면 자동 감지
-    prompt="텐서, shape, one_hot",    # 선택: 용어 힌트
+    file=open("lecture.m4a", "rb"),
+    language="ko",
+    prompt="머신러닝 강의. 하이포시시스, 시그모이드",
 )
 print(r.text)</code></pre>
-<pre><code>curl https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions \
+<pre data-pane="js" hidden><code>import fs from "node:fs";
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: process.env.UPSTAGE_API_KEY,
+  baseURL: "https://transcribe.toy.x.upstage.ai/v1",
+});
+
+const r = await client.audio.transcriptions.create({
+  model: "solar-transcribe",
+  file: fs.createReadStream("lecture.m4a"),
+  language: "ko",
+  prompt: "머신러닝 강의. 하이포시시스, 시그모이드",
+});
+console.log(r.text);</code></pre>
+<pre data-pane="curl" hidden><code>curl https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions \
   -H "Authorization: Bearer $UPSTAGE_API_KEY" \
-  -F file=@talk.m4a -F model=solar-transcribe -F language=ko \
+  -F file=@lecture.m4a \
+  -F model=solar-transcribe \
+  -F language=ko \
+  -F prompt="머신러닝 강의. 하이포시시스, 시그모이드" \
   -F response_format=srt</code></pre>
-    <table>
-      <tr><th>항목</th><th>설명</th></tr>
-      <tr><td><code>file</code></td><td>음성·영상 파일, 최대 25MB</td></tr>
-      <tr><td><code>model</code></td><td><code>solar-transcribe</code> (<code>whisper-1</code>, <code>gpt-4o-transcribe</code>로 보내도 됩니다)</td></tr>
-      <tr><td><code>language</code></td><td>ko, en, ja, zh, de, fr, es, it, pt, nl, pl, el, vi, ar · 생략하면 자동 감지</td></tr>
-      <tr><td><code>prompt</code></td><td>보정에 쓸 용어 힌트</td></tr>
-      <tr><td><code>response_format</code></td><td><code>json</code>(기본), <code>text</code>, <code>verbose_json</code>(구간별 시간), <code>srt</code>, <code>vtt</code></td></tr>
-      <tr><td><code>correction</code></td><td><code>false</code>로 보내면 Solar 보정을 건너뜁니다. 보정은 보낸 키로 solar-mini-4-5를 호출합니다.</td></tr>
-    </table>
-    <p class="muted">인식 모델: Cohere Transcribe 2 (Apache 2.0) · 보정 모델: Upstage solar-mini-4-5</p>
-  </section>
+    </div>
+  </div>
+</section>
 </main>
+
+<footer>
+  <div class="wrap">
+    <span>인식 Cohere Transcribe 2 (Apache 2.0) · 보정 Upstage Solar Mini 4.5</span>
+    <span><a href="/docs">API 문서</a> · <a href="/llms.txt">llms.txt</a> · <a href="/llms-full.txt">llms-full.txt</a> · <a href="/openapi.json">openapi.json</a></span>
+  </div>
+</footer>
 <script src="/static/app.js"></script>
 </body>
 </html>

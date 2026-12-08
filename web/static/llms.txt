@@ -1,0 +1,44 @@
+# Solar Transcribe
+
+> Speech-to-text API that is a drop-in replacement for OpenAI's `POST /v1/audio/transcriptions`. Audio is transcribed by Cohere Transcribe 2, then each segment is corrected by Upstage Solar (`solar-mini-4-5`) using the preceding transcript and optional term hints, so misheard technical terms and names are fixed. Authentication is an Upstage API key.
+
+Essentials:
+
+- Base URL: `https://transcribe.toy.x.upstage.ai/v1`
+- Auth header: `Authorization: Bearer <UPSTAGE_API_KEY>` (create a key at https://console.upstage.ai)
+- Endpoint: `POST /v1/audio/transcriptions`, body `multipart/form-data`
+- Model: `solar-transcribe` (the OpenAI names `whisper-1`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` are accepted as aliases)
+- Form fields: `file` (required, up to 25 MB and 2 hours), `model`, `language` (ISO 639-1; omit to let the model decide), `prompt` (term hints for the correction step, up to 1,000 characters), `response_format` (`json` default, `text`, `verbose_json`, `srt`, `vtt`), `correction` (`false` skips the Solar correction)
+- Languages: ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh
+- Limits: 30 requests per minute per key; 3 transcriptions in flight service-wide (extra requests get 429 `too_many_requests` immediately, retry with backoff)
+- Not supported: streaming, word-level timestamps, speaker diarization, `/v1/audio/translations`
+- No CORS headers: call it from a server, not from browser JavaScript on another origin
+
+Minimal call:
+
+```bash
+curl https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions \
+  -H "Authorization: Bearer $UPSTAGE_API_KEY" \
+  -F file=@audio.m4a -F model=solar-transcribe -F language=ko
+# -> {"text": "..."}
+```
+
+With the OpenAI Python SDK:
+
+```python
+from openai import OpenAI
+client = OpenAI(api_key=UPSTAGE_API_KEY, base_url="https://transcribe.toy.x.upstage.ai/v1")
+r = client.audio.transcriptions.create(model="solar-transcribe", file=open("audio.m4a", "rb"), language="ko")
+print(r.text)
+```
+
+## Docs
+
+- [Full API reference (one file, markdown)](https://transcribe.toy.x.upstage.ai/llms-full.txt): every parameter, all response formats with examples, error codes, limits, how correction works and what it costs, differences from OpenAI
+- [OpenAPI 3.1 spec](https://transcribe.toy.x.upstage.ai/openapi.json): machine-readable schema of the two endpoints
+- [API documentation (HTML, Korean)](https://transcribe.toy.x.upstage.ai/docs): the same reference for people
+
+## Optional
+
+- [Demo page](https://transcribe.toy.x.upstage.ai/): try it in a browser without a key (10 per day), and compare raw and corrected transcripts of sample lectures
+- [Upstage console](https://console.upstage.ai): where API keys are created

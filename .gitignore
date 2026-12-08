@@ -8,3 +8,4 @@ test_keys
 *.wav
 *.mp3
 *.m4a
+!web/static/samples/*.mp3

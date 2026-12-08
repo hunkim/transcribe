@@ -1,0 +1,370 @@
+# Solar Transcribe API reference
+
+> Speech-to-text API compatible with OpenAI's `POST /v1/audio/transcriptions`. Audio is transcribed by Cohere Transcribe 2, then each segment is corrected by Upstage Solar (`solar-mini-4-5`) using the preceding transcript and optional term hints. Authentication is an Upstage API key. This file is the complete reference in one page.
+
+## Overview
+
+| | |
+|---|---|
+| Base URL | `https://transcribe.toy.x.upstage.ai/v1` |
+| Auth | `Authorization: Bearer <UPSTAGE_API_KEY>` |
+| Model id | `solar-transcribe` |
+| Endpoints | `POST /v1/audio/transcriptions`, `GET /v1/models` |
+| Input | one audio or video file, up to 25 MB and 2 hours |
+| Output formats | `json`, `text`, `verbose_json`, `srt`, `vtt` |
+| Languages | ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh |
+
+Pipeline:
+
+1. The audio is decoded to 16 kHz mono and cut at pauses into segments of at most 28 seconds. Silence is dropped.
+2. Cohere Transcribe 2 transcribes the segments in batches (a 60-minute recording takes about 7 seconds).
+3. Unless `correction=false`, Solar Mini 4.5 (`solar-mini-4-5`) is called once per segment with the hints (`prompt`), the previous 500 characters of the raw transcript, and the segment. It replaces only clearly misrecognized words.
+
+## Quick start
+
+Python (OpenAI SDK, `pip install openai`):
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["UPSTAGE_API_KEY"],
+    base_url="https://transcribe.toy.x.upstage.ai/v1",
+)
+
+with open("lecture.m4a", "rb") as f:
+    r = client.audio.transcriptions.create(
+        model="solar-transcribe",
+        file=f,
+        language="ko",
+        prompt="Machine learning lecture. hypothesis, sigmoid, learning rate",
+    )
+print(r.text)
+```
+
+Node.js (OpenAI SDK, `npm install openai`):
+
+```js
+import fs from "node:fs";
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: process.env.UPSTAGE_API_KEY,
+  baseURL: "https://transcribe.toy.x.upstage.ai/v1",
+});
+
+const r = await client.audio.transcriptions.create({
+  model: "solar-transcribe",
+  file: fs.createReadStream("lecture.m4a"),
+  language: "ko",
+});
+console.log(r.text);
+```
+
+curl:
+
+```bash
+curl https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions \
+  -H "Authorization: Bearer $UPSTAGE_API_KEY" \
+  -F file=@lecture.m4a \
+  -F model=solar-transcribe \
+  -F language=ko \
+  -F response_format=srt
+```
+
+Python without the SDK (`requests`), with segment timestamps:
+
+```python
+import os, requests
+
+r = requests.post(
+    "https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions",
+    headers={"Authorization": f"Bearer {os.environ['UPSTAGE_API_KEY']}"},
+    files={"file": open("lecture.m4a", "rb")},
+    data={"model": "solar-transcribe", "language": "ko", "response_format": "verbose_json"},
+    timeout=300,
+)
+r.raise_for_status()
+for seg in r.json()["segments"]:
+    print(f'{seg["start"]:7.2f}  {seg["text"]}')
+```
+
+## Authentication
+
+Send an Upstage API key as a Bearer token on every request: `Authorization: Bearer up_...`. Keys are created at https://console.upstage.ai. There is no separate sign-up.
+
+- A key seen for the first time is verified once against `GET https://api.upstage.ai/v1/models`; the verdict is cached by SHA-256 hash for 6 hours (invalid keys are rejected for 10 minutes without re-checking).
+- The key is never written to disk or logged.
+- When correction is on, the same key is used to call Upstage Solar, and that usage is billed to the key's Upstage account.
+- No CORS headers are sent. Browser JavaScript on other origins cannot call the API; call it from a server and keep the key out of front-end code.
+
+## POST /v1/audio/transcriptions
+
+Request body: `multipart/form-data`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `file` | file | yes | Audio or video file, at most 25 MB. Accepted containers: wav, mp3, m4a, mp4, mov, flac, ogg, webm, mkv, aac, aiff, caf, 3gp. For video only the audio track is used. Audio beyond 2 hours is not transcribed. |
+| `model` | string | no | `solar-transcribe`. May be omitted. `whisper-1`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, `gpt-4o-transcribe-diarize` are accepted as aliases of the same model. Any other value returns 400 `model_not_found`. |
+| `language` | string | no | ISO 639-1 code, one of ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh. If omitted the model decides. Giving the language is more accurate. Other codes return 400. |
+| `prompt` | string | no | Hints for the correction step: the topic and the correct spellings of terms and names. Up to 1,000 characters (the rest is dropped). It does not affect recognition and is unused when `correction=false`. |
+| `response_format` | string | no | `json` (default), `text`, `verbose_json`, `srt`, `vtt`. |
+| `correction` | string | no | `false`, `0`, `no` or `off` skips the Solar correction and returns the raw recognition. Default is on. This field is an extension; OpenAI does not have it. |
+
+Other OpenAI fields (`temperature`, `timestamp_granularities[]`, `stream`, ...) are accepted and ignored. Each text field may be at most 4,096 bytes.
+
+To send `correction` through the OpenAI SDKs: Python `extra_body={"correction": "false"}`; Node.js add `correction: "false"` to the request object.
+
+## Response formats
+
+### `json` (default)
+
+`Content-Type: application/json`
+
+```json
+{"text": "The whole transcript. Segments are joined with single spaces."}
+```
+
+### `text`
+
+`Content-Type: text/plain; charset=utf-8`. The transcript followed by a newline.
+
+### `verbose_json`
+
+`Content-Type: application/json`
+
+```json
+{
+  "task": "transcribe",
+  "language": "ko",
+  "duration": 70.0,
+  "text": "... 최종 우리의 마지막 하이포시시스는 이런 형태로 나타났죠. ...",
+  "segments": [
+    {
+      "id": 0,
+      "start": 0.0,
+      "end": 24.86,
+      "text": "... 최종 우리의 마지막 하이포시시스는 이런 형태로 나타났죠. ...",
+      "raw_text": "... 최종 우리의 마지막 하이파티시스는 이런 형태로 나타났죠. ...",
+      "seek": 0, "tokens": [], "temperature": 0.0,
+      "avg_logprob": 0.0, "compression_ratio": 0.0, "no_speech_prob": 0.0
+    }
+  ],
+  "correction": {"applied": true, "model": "solar-mini-4-5", "segments_changed": 1}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `language` | The language sent in the request; an empty string if it was omitted. The detected language is not reported. |
+| `duration` | Audio length in seconds. |
+| `text` | Full transcript (corrected when correction is on). |
+| `segments[].start`, `segments[].end` | Segment bounds in seconds. Segments are cut at pauses and are at most 28 s long. |
+| `segments[].text` | Segment text (corrected). |
+| `segments[].raw_text` | The raw recognition before correction. Present only on segments the correction changed. |
+| `segments[].seek`, `tokens`, `temperature`, `avg_logprob`, `compression_ratio`, `no_speech_prob` | Placeholders that keep the OpenAI shape. They carry no information. |
+| `correction.applied` | Whether the correction step ran (`false` when `correction=false` or no speech was found). |
+| `correction.model` | Model used for correction, or an empty string. |
+| `correction.segments_changed` | Number of segments whose text changed. |
+
+There is no `words` array.
+
+### `srt`
+
+`Content-Type: application/x-subrip; charset=utf-8`. One cue per segment.
+
+```
+1
+00:00:00,000 --> 00:00:24,860
+First segment text
+
+2
+00:00:25,340 --> 00:00:52,100
+Second segment text
+```
+
+### `vtt`
+
+`Content-Type: text/vtt; charset=utf-8`
+
+```
+WEBVTT
+
+00:00:00.000 --> 00:00:24.860
+First segment text
+```
+
+Cues can be up to 28 seconds long, which may be long for on-screen subtitles. For shorter cues, request `verbose_json` and split segments by sentence yourself.
+
+## GET /v1/models
+
+Requires the same Bearer key (it can be used to check a key).
+
+```json
+{
+  "object": "list",
+  "data": [{
+    "id": "solar-transcribe", "object": "model", "created": 1765152000, "owned_by": "upstage",
+    "languages": ["ar","de","el","en","es","fr","it","ja","ko","nl","pl","pt","vi","zh"],
+    "aliases": ["whisper-1","gpt-4o-transcribe","gpt-4o-mini-transcribe","gpt-4o-transcribe-diarize"]
+  }]
+}
+```
+
+## Errors
+
+Errors use the OpenAI shape; `type` and `code` hold the same value.
+
+```json
+{"error": {"message": "Invalid Upstage API key.", "type": "invalid_api_key", "code": "invalid_api_key"}}
+```
+
+| HTTP | code | When | What to do |
+|---|---|---|---|
+| 400 | `invalid_request_error` | Missing `file`, body is not multipart, unsupported `language` or `response_format`, audio cannot be decoded | Fix the request; retrying will not help |
+| 400 | `model_not_found` | Unknown `model` | Use `solar-transcribe` |
+| 401 | `invalid_api_key` | Missing or wrong key | Check the Upstage key |
+| 413 | `payload_too_large` | File over 25 MB | Re-encode at a lower bitrate or split |
+| 429 | `rate_limit_exceeded` | Per-key or per-IP rate limit hit | Wait and retry |
+| 429 | `too_many_requests` | 3 transcriptions are already in flight service-wide | Retry after 1-2 s with increasing backoff |
+| 502 | `transcription_failed` | The recognition worker returned an invalid response | Retry |
+| 503 | `service_unavailable` | The recognition worker is restarting (about 20 s) | Retry after 10-30 s |
+| 503 | `auth_unavailable` | The key could not be verified with Upstage right now | Retry shortly |
+
+Responses produced by the front proxy may not be JSON: 413 for bodies over 26 MB, 429 for bursts above 3 requests per second per IP, 404 for undefined paths. Rely on the status code.
+
+A failure in the correction step never fails the request; the affected segments are returned as raw recognition.
+
+## Limits
+
+| | |
+|---|---|
+| File size | 25 MB |
+| Audio length | 2 hours (the rest is not transcribed) |
+| Requests per key | 30 per minute |
+| POST per IP | 60 per minute; bursts 3 per second (burst allowance 10) |
+| Concurrency | 3 transcriptions service-wide; excess requests get 429 immediately, they are not queued |
+| Response timeout | 330 seconds |
+| `prompt` | 1,000 characters |
+
+Speech compresses well. To fit long recordings under 25 MB: `ffmpeg -i long.wav -ac 1 -ar 16000 -b:a 16k long.mp3` (2 hours is about 14 MB).
+
+## Correction
+
+Speech recognition often confuses words that sound alike, especially technical terms, loanwords and names. The correction step asks a language model that follows the topic to fix only those.
+
+1. Solar Mini 4.5 is called once per segment, up to 6 calls in parallel, at temperature 0.
+2. The model receives the hints (`prompt`), the context (the 500 characters of raw transcript just before the segment), and the segment.
+3. It is instructed to replace only clearly misrecognized words and to keep repetitions, false starts, fillers, word order and sentence endings as spoken.
+4. An answer that looks like a rewrite is discarded and the raw text is kept: empty output, length under 0.6x or over 1.5x of the original, or more than 20% of the words changed (minimum allowance 3 words).
+
+Hints: correction works from context alone, but listing terms helps a lot. Give the topic and the correct spellings, comma separated, in the language and script you want in the output. Example: `Machine learning lecture. hypothesis, cost function, linear regression, sigmoid, softmax, learning rate`. For Korean audio with loanwords write them the way they should appear, e.g. `하이포시시스(hypothesis), 시그모이드, 러닝 레이트`.
+
+Cost: correction makes one `solar-mini-4-5` chat completion per segment with the caller's key. Segments are at most 28 s, so 60 minutes of audio is roughly 130-200 calls. Each call's input is a short instruction, up to 500 characters of context and the segment; its output is about the length of the segment. That usage is billed to the key's Upstage account. Recognition itself is not billed. Send `correction=false` to avoid any Solar usage.
+
+Limits of correction: words misheard as something that sounds very different may not be recoverable from context; without hints an unfamiliar term can be replaced by a plausible but wrong word. Put important terms in `prompt`, compare with `raw_text` in `verbose_json`, or turn correction off when the verbatim recognition is required.
+
+## Segments and timestamps
+
+- Timestamps are per segment only. There are no word-level timestamps; `timestamp_granularities[]=word` does not add a `words` array.
+- No speaker diarization.
+- No streaming. The response arrives when processing is complete (usually 10-20 s even for 60 minutes of audio, plus upload time).
+- A file with no speech returns 200 with an empty `text` and no segments.
+- No translation: the transcript is in the spoken language.
+
+## Differences from OpenAI
+
+| | OpenAI | Solar Transcribe |
+|---|---|---|
+| `model` | `whisper-1`, ... | `solar-transcribe` (OpenAI names accepted) |
+| `prompt` | Biases the recognizer | Hints for the correction step |
+| `correction` | n/a | Extension; `false` disables correction |
+| `verbose_json` | `segments`, `words` | `segments` only, plus `raw_text` and `correction` |
+| `temperature` | Used | Ignored |
+| Word timestamps, diarization, streaming | Depends on model | Not supported |
+| `/v1/audio/translations` | Yes | No (404) |
+
+## Speed
+
+Recognition time on one RTX A6000:
+
+| Audio | Time | x real time |
+|---|---|---|
+| 5 s | 0.21 s | 24 |
+| 30 s | 1.40 s | 21 |
+| 73 s | 1.58 s | 46 |
+| 10 min | 2.47 s | 243 |
+| 60 min | 7.24 s | 497 |
+
+Correction adds about one to several seconds depending on the number of segments.
+
+## Data handling
+
+- Uploaded audio and transcripts are not stored. They exist in memory and a temporary file during processing.
+- Logs record file size, audio length, segment count, timings and the first 10 characters of the key's hash.
+- With correction on, the transcript text (not the audio) is sent to the Upstage Solar API.
+- `POST /v1/demo/transcriptions` and `GET /v1/demo/quota` serve the demo web page only (same-origin browser requests, 10 per day per address, 10 MB, 10 minutes). Do not use them from code; use `/v1/audio/transcriptions` with a key.
+
+## Recipes
+
+Retry on 429 and 503:
+
+```python
+import time, requests
+
+def transcribe(path, key, **fields):
+    for attempt in range(6):
+        with open(path, "rb") as f:
+            r = requests.post(
+                "https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {key}"},
+                files={"file": f},
+                data={"model": "solar-transcribe", **fields},
+                timeout=330,
+            )
+        if r.status_code in (429, 502, 503):
+            time.sleep(min(2 ** attempt, 30))
+            continue
+        r.raise_for_status()
+        return r
+    raise RuntimeError("transcription service busy")
+```
+
+Save subtitles for every file in a folder:
+
+```python
+import os, pathlib
+key = os.environ["UPSTAGE_API_KEY"]
+for p in sorted(pathlib.Path("recordings").glob("*.m4a")):
+    r = transcribe(p, key, language="ko", response_format="srt")
+    p.with_suffix(".srt").write_text(r.text, encoding="utf-8")
+```
+
+Raw recognition only (no Solar usage), via the OpenAI SDK:
+
+```python
+r = client.audio.transcriptions.create(
+    model="solar-transcribe", file=open("a.mp3", "rb"),
+    extra_body={"correction": "false"},
+)
+```
+
+List what the correction changed:
+
+```python
+d = requests.post(URL, headers=H, files={"file": open("a.mp3", "rb")},
+                  data={"response_format": "verbose_json", "prompt": "terms, names"}).json()
+for s in d["segments"]:
+    if "raw_text" in s:
+        print("heard:", s["raw_text"])
+        print("fixed:", s["text"])
+```
+
+## Links
+
+- Demo and samples: https://transcribe.toy.x.upstage.ai/
+- Human-readable docs (Korean): https://transcribe.toy.x.upstage.ai/docs
+- OpenAPI 3.1: https://transcribe.toy.x.upstage.ai/openapi.json
+- Short index for LLMs: https://transcribe.toy.x.upstage.ai/llms.txt
+- Upstage console (API keys): https://console.upstage.ai

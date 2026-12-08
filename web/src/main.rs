@@ -1,4 +1,5 @@
-//! Solar Transcribe web server: one demo/docs page and an OpenAI-compatible speech-to-text API.
+//! Solar Transcribe web server: the demo page, the API docs (HTML, llms.txt, OpenAPI) and an OpenAI-compatible
+//! speech-to-text API.
 //! Listens on loopback only; nginx on the proxy host is the single public entry.
 
 mod auth;
@@ -23,6 +24,8 @@ const POST_PER_IP_PER_MIN: usize = 60;
 pub struct App {
     pub auth: auth::Auth,
     pub limiter: Limiter,
+    /// The server's own Upstage key (env UPSTAGE_API_KEY) that pays for the keyless demo; None turns the demo off.
+    pub demo_key: Option<String>,
 }
 
 /// Security headers on every response, and a per-IP cap on writes. The API authenticates with a key header
@@ -56,9 +59,35 @@ async fn secure(State(app): State<Arc<App>>, req: Request, next: Next) -> Respon
     resp
 }
 
-fn asset(ctype: &'static str, body: &'static str) -> Response {
+fn asset(ctype: &'static str, body: &'static [u8]) -> Response {
     ([(header::CONTENT_TYPE, HeaderValue::from_static(ctype)), (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))], body).into_response()
 }
+
+const HTML: &str = "text/html; charset=utf-8";
+const TEXT: &str = "text/plain; charset=utf-8";
+const MD: &str = "text/markdown; charset=utf-8";
+const JSON: &str = "application/json; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const MP3: &str = "audio/mpeg";
+
+/// Everything the site serves, compiled into the binary: (path, content type, bytes).
+const ASSETS: &[(&str, &str, &[u8])] = &[
+    ("/", HTML, include_bytes!("../static/index.html")),
+    ("/docs", HTML, include_bytes!("../static/docs.html")),
+    ("/llms.txt", MD, include_bytes!("../static/llms.txt")),
+    ("/llms-full.txt", MD, include_bytes!("../static/llms-full.txt")),
+    ("/openapi.json", JSON, include_bytes!("../static/openapi.json")),
+    ("/robots.txt", TEXT, b"User-agent: *\nAllow: /\n"),
+    ("/static/style.css", "text/css; charset=utf-8", include_bytes!("../static/style.css")),
+    ("/static/site.js", JS, include_bytes!("../static/site.js")),
+    ("/static/app.js", JS, include_bytes!("../static/app.js")),
+    ("/static/favicon.svg", "image/svg+xml", include_bytes!("../static/favicon.svg")),
+    ("/static/samples/samples.json", JSON, include_bytes!("../static/samples/samples.json")),
+    ("/static/samples/lec1.mp3", MP3, include_bytes!("../static/samples/lec1.mp3")),
+    ("/static/samples/lec2.mp3", MP3, include_bytes!("../static/samples/lec2.mp3")),
+    ("/static/samples/lec3.mp3", MP3, include_bytes!("../static/samples/lec3.mp3")),
+    ("/static/samples/lec4.mp3", MP3, include_bytes!("../static/samples/lec4.mp3")),
+];
 
 fn parse_args() -> (String, PathBuf) {
     let mut addr = "127.0.0.1:8630".to_string();
@@ -85,7 +114,9 @@ fn parse_args() -> (String, PathBuf) {
 #[tokio::main]
 async fn main() {
     let (addr, root) = parse_args();
-    let app = Arc::new(App { auth: auth::Auth::load(&root), limiter: Limiter::default() });
+    let demo_key = std::env::var("UPSTAGE_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    let demo_on = demo_key.is_some();
+    let app = Arc::new(App { auth: auth::Auth::load(&root), limiter: Limiter::default(), demo_key });
 
     // forget idle rate-limit windows and expired key-cache entries
     let sweeper = app.clone();
@@ -93,15 +124,16 @@ async fn main() {
         let mut t = tokio::time::interval(Duration::from_secs(600));
         loop {
             t.tick().await;
-            sweeper.limiter.sweep(Duration::from_secs(3600));
+            sweeper.limiter.sweep(Duration::from_secs(24 * 3600)); // the demo quota is per day
             sweeper.auth.sweep();
         }
     });
 
-    let router = Router::new()
-        .route("/", get(|| async { asset("text/html; charset=utf-8", include_str!("../static/index.html")) }))
-        .route("/static/app.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../static/app.js")) }))
-        .route("/static/style.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../static/style.css")) }))
+    let mut router = Router::new();
+    for &(path, ctype, body) in ASSETS {
+        router = router.route(path, get(move || async move { asset(ctype, body) }));
+    }
+    let router = router
         .route("/health", get(|| async { json(&serde_json::json!({"ok": true})) }))
         .merge(stt::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "404 page not found\n").into_response() })
@@ -109,6 +141,6 @@ async fn main() {
         .with_state(app);
 
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| panic!("listen {addr}: {e}"));
-    log(format!("transcribe server on {addr} (root {})", root.display()));
+    log(format!("transcribe server on {addr} (root {}, demo {})", root.display(), if demo_on { "on" } else { "off" }));
     axum::serve(listener, router.into_make_service()).await.unwrap();
 }

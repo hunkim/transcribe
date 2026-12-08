@@ -26,9 +26,20 @@ print(r.text)
 
 `GET /v1/models` lists the model. Limits: 30 requests per minute per key, 3 transcriptions at a time.
 
+Full reference: [/docs](https://transcribe.toy.x.upstage.ai/docs) for people,
+[/llms.txt](https://transcribe.toy.x.upstage.ai/llms.txt) and
+[/llms-full.txt](https://transcribe.toy.x.upstage.ai/llms-full.txt) for agents,
+[/openapi.json](https://transcribe.toy.x.upstage.ai/openapi.json) for tools. When the API changes, update
+`web/static/docs.html`, `llms.txt`, `llms-full.txt` and `openapi.json` together.
+
+The demo page can be tried without a key: `POST /v1/demo/transcriptions` takes same-origin browser requests only,
+10 per address per day (10 MB, 10 minutes), paid by the server's own key (`UPSTAGE_API_KEY` in `~/transcribe/.env`
+on the GPU host, mode 600, read by `run.sh`). Without that variable the demo answers 503 and the page asks for a key.
+
 ## Layout
 
-- `web/` — Rust server (axum): the demo page, auth, the OpenAI formats and the Solar correction (`src/stt.rs`).
+- `web/` — Rust server (axum): the demo page, docs and lecture samples (`static/`, compiled into the binary), auth,
+  the OpenAI formats and the Solar correction (`src/stt.rs`).
 - `worker/asr_worker.py` — the only Python: a loopback HTTP worker that runs the model on the GPU.
 - `deploy/` — `run.sh` (keeps server and worker up), `autodeploy.sh` (pull-based deploy from `main`), the nginx
   site and the tunnel unit for the proxy host.

@@ -1,0 +1,466 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Solar Transcribe API",
+    "version": "1.1.0",
+    "description": "Speech-to-text compatible with OpenAI's audio transcription endpoint. Cohere Transcribe 2 transcribes the audio; Upstage Solar (solar-mini-4-5) then corrects each segment using the preceding transcript and optional hints. Authenticate with an Upstage API key. Full reference: https://transcribe.toy.x.upstage.ai/llms-full.txt"
+  },
+  "servers": [
+    {
+      "url": "https://transcribe.toy.x.upstage.ai"
+    }
+  ],
+  "security": [
+    {
+      "UpstageKey": []
+    }
+  ],
+  "externalDocs": {
+    "description": "API documentation",
+    "url": "https://transcribe.toy.x.upstage.ai/docs"
+  },
+  "paths": {
+    "/v1/audio/transcriptions": {
+      "post": {
+        "operationId": "createTranscription",
+        "summary": "Transcribe an audio or video file",
+        "description": "Returns the transcript in the requested format. Limits: 25 MB, 2 hours of audio, 30 requests per minute per key, 3 transcriptions in flight service-wide.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscriptionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The transcript. The content type follows response_format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Transcription"
+                    },
+                    {
+                      "$ref": "#/components/schemas/VerboseTranscription"
+                    }
+                  ]
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/x-subrip": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/vtt": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (invalid_request_error) or unknown model (model_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Upstage API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File larger than 25 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit (rate_limit_exceeded) or service busy (too_many_requests); retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The recognition worker returned an invalid response; retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Recognition worker restarting (service_unavailable) or key check unavailable (auth_unavailable); retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "summary": "List models",
+        "description": "Returns the single model. Requires a valid key, so it doubles as a key check.",
+        "responses": {
+          "200": {
+            "description": "Model list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Upstage API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Key check unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "UpstageKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Upstage API key from https://console.upstage.ai"
+      }
+    },
+    "schemas": {
+      "TranscriptionRequest": {
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "Audio or video file, at most 25 MB (wav, mp3, m4a, mp4, mov, flac, ogg, webm, mkv, aac, aiff, caf, 3gp). Audio beyond 2 hours is not transcribed."
+          },
+          "model": {
+            "type": "string",
+            "default": "solar-transcribe",
+            "enum": [
+              "solar-transcribe",
+              "whisper-1",
+              "gpt-4o-transcribe",
+              "gpt-4o-mini-transcribe",
+              "gpt-4o-transcribe-diarize"
+            ],
+            "description": "solar-transcribe; the OpenAI names are aliases of the same model."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "description": "ISO 639-1 code of the spoken language. Omit to let the model decide."
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Hints for the correction step: topic and correct spellings of terms and names. Unused when correction is false."
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "text",
+              "verbose_json",
+              "srt",
+              "vtt"
+            ],
+            "default": "json"
+          },
+          "correction": {
+            "type": "string",
+            "default": "true",
+            "description": "Send false, 0, no or off to skip the Solar correction and get the raw recognition. Extension field, not in OpenAI's API."
+          }
+        }
+      },
+      "Transcription": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "VerboseTranscription": {
+        "type": "object",
+        "required": [
+          "task",
+          "language",
+          "duration",
+          "text",
+          "segments",
+          "correction"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "const": "transcribe"
+          },
+          "language": {
+            "type": "string",
+            "description": "The language sent in the request, or an empty string."
+          },
+          "duration": {
+            "type": "number",
+            "description": "Audio length in seconds."
+          },
+          "text": {
+            "type": "string"
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            }
+          },
+          "correction": {
+            "type": "object",
+            "required": [
+              "applied",
+              "model",
+              "segments_changed"
+            ],
+            "properties": {
+              "applied": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "string",
+                "description": "solar-mini-4-5, or empty when correction did not run."
+              },
+              "segments_changed": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "Segment": {
+        "type": "object",
+        "required": [
+          "id",
+          "start",
+          "end",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "number",
+            "description": "Seconds."
+          },
+          "end": {
+            "type": "number",
+            "description": "Seconds."
+          },
+          "text": {
+            "type": "string",
+            "description": "Segment text (corrected when correction is on)."
+          },
+          "raw_text": {
+            "type": "string",
+            "description": "Raw recognition before correction; present only when the correction changed the segment."
+          },
+          "seek": {
+            "type": "integer",
+            "description": "Placeholder, always 0."
+          },
+          "tokens": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Placeholder, always empty."
+          },
+          "temperature": {
+            "type": "number",
+            "description": "Placeholder."
+          },
+          "avg_logprob": {
+            "type": "number",
+            "description": "Placeholder."
+          },
+          "compression_ratio": {
+            "type": "number",
+            "description": "Placeholder."
+          },
+          "no_speech_prob": {
+            "type": "number",
+            "description": "Placeholder."
+          }
+        }
+      },
+      "ModelList": {
+        "type": "object",
+        "required": [
+          "object",
+          "data"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "list"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "object": {
+                  "type": "string"
+                },
+                "created": {
+                  "type": "integer"
+                },
+                "owned_by": {
+                  "type": "string"
+                },
+                "languages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "message",
+              "type",
+              "code"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid_request_error",
+                  "model_not_found",
+                  "invalid_api_key",
+                  "payload_too_large",
+                  "rate_limit_exceeded",
+                  "too_many_requests",
+                  "transcription_failed",
+                  "service_unavailable",
+                  "auth_unavailable"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

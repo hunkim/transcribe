@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API 문서 · Solar Transcribe</title>
+<meta name="description" content="Solar Transcribe API 문서: 인증, 요청 항목, 응답 형식, 문맥 보정, 오류, 한도, OpenAI SDK 호환.">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/markdown" href="/llms-full.txt" title="llms-full.txt">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/site.js"></script>
+</head>
+<body>
+<div class="nav">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>
+      Solar Transcribe
+    </a>
+    <nav aria-label="주요 메뉴">
+      <a href="/#try">체험</a>
+      <a href="/#samples" class="hide-m">샘플</a>
+      <a href="/docs" aria-current="page">API 문서</a>
+      <a href="/llms.txt" class="hide-m">llms.txt</a>
+      <button class="icon-btn" id="theme" type="button" aria-label="밝게/어둡게 바꾸기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+      </button>
+    </nav>
+  </div>
+</div>
+
+<div class="wrap docs">
+<aside class="toc" aria-label="목차">
+  <p>시작</p>
+  <a href="#overview">개요</a>
+  <a href="#quickstart">빠른 시작</a>
+  <a href="#auth">인증</a>
+  <p>API</p>
+  <a href="#transcriptions">전사 요청</a>
+  <a href="#formats">응답 형식</a>
+  <a href="#models">모델 목록</a>
+  <a href="#errors">오류</a>
+  <a href="#limits">한도</a>
+  <p>동작</p>
+  <a href="#correction">문맥 보정</a>
+  <a href="#segments">구간과 시간</a>
+  <a href="#languages">언어</a>
+  <a href="#compat">OpenAI 호환</a>
+  <a href="#speed">속도</a>
+  <a href="#privacy">데이터 처리</a>
+  <p>에이전트</p>
+  <a href="#llms">llms.txt · OpenAPI</a>
+</aside>
+
+<article class="doc">
+<h1>API 문서</h1>
+<p class="lead">Solar Transcribe는 음성을 글로 옮기고, Solar가 앞뒤 문맥으로 잘못 들은 단어를 고쳐 주는 API입니다. 요청과 응답은 OpenAI <code>audio.transcriptions</code>와 같습니다.</p>
+
+<h2 id="overview">개요</h2>
+<div class="tablewrap"><table>
+  <tr><th>항목</th><th>값</th></tr>
+  <tr><td>Base URL</td><td><code>https://transcribe.toy.x.upstage.ai/v1</code></td></tr>
+  <tr><td>인증</td><td><code>Authorization: Bearer &lt;Upstage API 키&gt;</code></td></tr>
+  <tr><td>모델</td><td><code>solar-transcribe</code></td></tr>
+  <tr><td>엔드포인트</td><td><code>POST /v1/audio/transcriptions</code>, <code>GET /v1/models</code></td></tr>
+  <tr><td>입력</td><td>음성·영상 파일 1개, 25MB·2시간까지</td></tr>
+  <tr><td>출력</td><td><code>json</code>, <code>text</code>, <code>verbose_json</code>, <code>srt</code>, <code>vtt</code></td></tr>
+  <tr><td>언어</td><td>한국어 포함 14개</td></tr>
+</table></div>
+<p>처리는 두 단계입니다. 먼저 <strong>Cohere Transcribe 2</strong>가 녹음을 받아쓰고, 이어서 <strong>Solar Mini 4.5</strong>(<code>solar-mini-4-5</code>)가 구간마다 앞 문맥과 힌트를 보고 잘못 들은 단어를 바꿉니다. 보정은 기본으로 켜져 있고 <code>correction=false</code>로 끌 수 있습니다.</p>
+
+<h2 id="quickstart">빠른 시작</h2>
+<p>OpenAI SDK를 쓰고 있다면 <code>base_url</code>과 키만 바꾸면 됩니다.</p>
+<div class="code" data-tabs>
+  <div class="code-head" role="tablist">
+    <button type="button" role="tab" data-tab="py" aria-selected="true">Python</button>
+    <button type="button" role="tab" data-tab="js" aria-selected="false">Node.js</button>
+    <button type="button" role="tab" data-tab="curl" aria-selected="false">curl</button>
+    <button type="button" role="tab" data-tab="req" aria-selected="false">requests</button>
+    <button type="button" class="copy">복사</button>
+  </div>
+<pre data-pane="py"><code># pip install openai
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["UPSTAGE_API_KEY"],
+    base_url="https://transcribe.toy.x.upstage.ai/v1",
+)
+
+with open("lecture.m4a", "rb") as f:
+    r = client.audio.transcriptions.create(
+        model="solar-transcribe",
+        file=f,
+        language="ko",
+        prompt="머신러닝 강의. 하이포시시스, 시그모이드, 러닝 레이트",
+    )
+print(r.text)</code></pre>
+<pre data-pane="js" hidden><code>// npm install openai
+import fs from "node:fs";
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: process.env.UPSTAGE_API_KEY,
+  baseURL: "https://transcribe.toy.x.upstage.ai/v1",
+});
+
+const r = await client.audio.transcriptions.create({
+  model: "solar-transcribe",
+  file: fs.createReadStream("lecture.m4a"),
+  language: "ko",
+  prompt: "머신러닝 강의. 하이포시시스, 시그모이드, 러닝 레이트",
+});
+console.log(r.text);</code></pre>
+<pre data-pane="curl" hidden><code>curl https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions \
+  -H "Authorization: Bearer $UPSTAGE_API_KEY" \
+  -F file=@lecture.m4a \
+  -F model=solar-transcribe \
+  -F language=ko \
+  -F prompt="머신러닝 강의. 하이포시시스, 시그모이드, 러닝 레이트"</code></pre>
+<pre data-pane="req" hidden><code>import os, requests
+
+r = requests.post(
+    "https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions",
+    headers={"Authorization": f"Bearer {os.environ['UPSTAGE_API_KEY']}"},
+    files={"file": open("lecture.m4a", "rb")},
+    data={"model": "solar-transcribe", "language": "ko", "response_format": "verbose_json"},
+    timeout=300,
+)
+r.raise_for_status()
+for seg in r.json()["segments"]:
+    print(f'{seg["start"]:7.2f}  {seg["text"]}')</code></pre>
+</div>
+<p>응답:</p>
+<div class="code"><div class="code-head"><span class="label">200 OK · application/json</span></div>
+<pre><code>{"text": "이 시그모이드 함수를 이용해서 1과 0 사이로 압축을 하고 그래서 최종 우리의 마지막 하이포시시스는 이런 형태로 나타났죠."}</code></pre></div>
+
+<h2 id="auth">인증</h2>
+<p>모든 API 요청은 <strong>Upstage API 키</strong>를 Bearer 토큰으로 보냅니다. 키는 <a href="https://console.upstage.ai" rel="noopener">console.upstage.ai</a>에서 만듭니다. 따로 가입할 것은 없습니다.</p>
+<div class="code"><div class="code-head"><span class="label">요청 헤더</span></div>
+<pre><code>Authorization: Bearer up_xxxxxxxxxxxxxxxxxxxxxxxx</code></pre></div>
+<ul>
+  <li>처음 보는 키는 Upstage API(<code>GET https://api.upstage.ai/v1/models</code>)로 한 번 확인합니다. 확인한 결과는 키의 SHA-256 해시로 6시간 기억합니다.</li>
+  <li>키 자체는 디스크에 저장하지 않고 로그에도 남기지 않습니다.</li>
+  <li>보정을 켜면 같은 키로 Upstage Solar를 호출합니다. 그 사용량은 내 Upstage 계정에 잡힙니다. <a href="#correction">문맥 보정</a>을 보세요.</li>
+  <li>CORS 헤더를 보내지 않습니다. 브라우저에서 다른 사이트의 스크립트로 직접 부를 수 없으니 서버에서 호출하세요. 키를 프런트엔드 코드에 넣지 마세요.</li>
+</ul>
+
+<h2 id="transcriptions">전사 요청</h2>
+<div class="endpoint"><span class="method">POST</span>https://transcribe.toy.x.upstage.ai/v1/audio/transcriptions</div>
+<p>본문은 <code>multipart/form-data</code>입니다.</p>
+<div class="tablewrap"><table>
+  <tr><th>항목</th><th>형식</th><th>설명</th></tr>
+  <tr><td><code>file</code><span class="req">필수</span></td><td>파일</td><td>음성 또는 영상 파일. 25MB까지. wav, mp3, m4a, mp4, mov, flac, ogg, webm, mkv, aac, aiff, caf, 3gp를 받습니다. 영상은 소리만 씁니다. 2시간이 넘는 부분은 전사하지 않습니다.</td></tr>
+  <tr><td><code>model</code><span class="opt">선택</span></td><td>문자열</td><td><code>solar-transcribe</code>. 비워도 됩니다. OpenAI SDK 기본값인 <code>whisper-1</code>, <code>gpt-4o-transcribe</code>, <code>gpt-4o-mini-transcribe</code>, <code>gpt-4o-transcribe-diarize</code>도 같은 모델로 받습니다. 그 밖의 이름은 400입니다.</td></tr>
+  <tr><td><code>language</code><span class="opt">선택</span></td><td>문자열</td><td>ISO 639-1 두 글자 코드. 예: <code>ko</code>. 비우면 모델이 알아서 판단합니다. 언어를 알면 적는 편이 정확합니다. <a href="#languages">지원 언어</a></td></tr>
+  <tr><td><code>prompt</code><span class="opt">선택</span></td><td>문자열</td><td>보정에 쓰는 힌트. 주제와 정확한 표기를 적습니다. 1,000자까지 쓰고 넘는 부분은 버립니다. 인식 단계에는 영향이 없고, 보정을 끄면 쓰이지 않습니다.</td></tr>
+  <tr><td><code>response_format</code><span class="opt">선택</span></td><td>문자열</td><td><code>json</code>(기본), <code>text</code>, <code>verbose_json</code>, <code>srt</code>, <code>vtt</code>. <a href="#formats">응답 형식</a></td></tr>
+  <tr><td><code>correction</code><span class="opt">선택</span></td><td>문자열</td><td><code>false</code>, <code>0</code>, <code>no</code>, <code>off</code> 가운데 하나를 보내면 Solar 보정을 건너뛰고 인식 원본을 돌려줍니다. 기본은 켜짐. OpenAI API에는 없는 항목입니다.</td></tr>
+</table></div>
+<p><code>temperature</code>, <code>timestamp_granularities[]</code>, <code>stream</code> 같은 다른 OpenAI 항목은 보내도 오류가 나지 않지만 무시합니다. 문자열 항목 하나는 4,096바이트까지입니다.</p>
+<div class="callout">SDK에 없는 <code>correction</code>은 Python에서 <code>extra_body={"correction": "false"}</code>로, Node.js에서는 요청 객체에 <code>correction: "false"</code>를 넣어 보냅니다.</div>
+
+<h2 id="formats">응답 형식</h2>
+<h3>json (기본)</h3>
+<div class="code"><div class="code-head"><span class="label">application/json</span></div>
+<pre><code>{"text": "전체 전사문. 구간은 공백 하나로 이어 붙입니다."}</code></pre></div>
+
+<h3>text</h3>
+<div class="code"><div class="code-head"><span class="label">text/plain</span></div>
+<pre><code>전체 전사문. 구간은 공백 하나로 이어 붙입니다.
+</code></pre></div>
+
+<h3>verbose_json</h3>
+<p>구간별 시간과 보정 정보를 함께 받습니다. 보정으로 바뀐 구간에만 <code>raw_text</code>(인식 원본)가 붙습니다.</p>
+<div class="code"><div class="code-head"><span class="label">application/json</span></div>
+<pre><code>{
+  "task": "transcribe",
+  "language": "ko",
+  "duration": 70.0,
+  "text": "이 시그모이드 함수를 이용해서 … 마지막 하이포시시스는 이런 형태로 나타났죠. …",
+  "segments": [
+    {
+      "id": 0,
+      "start": 0.0,
+      "end": 24.86,
+      "text": "… 최종 우리의 마지막 하이포시시스는 이런 형태로 나타났죠. …",
+      "raw_text": "… 최종 우리의 마지막 하이파티시스는 이런 형태로 나타났죠. …",
+      "seek": 0, "tokens": [], "temperature": 0.0,
+      "avg_logprob": 0.0, "compression_ratio": 0.0, "no_speech_prob": 0.0
+    }
+  ],
+  "correction": {"applied": true, "model": "solar-mini-4-5", "segments_changed": 1}
+}</code></pre></div>
+<div class="tablewrap"><table>
+  <tr><th>필드</th><th>설명</th></tr>
+  <tr><td><code>language</code></td><td>요청에 적은 언어. 비워 보냈으면 빈 문자열입니다. 감지한 언어를 알려 주지는 않습니다.</td></tr>
+  <tr><td><code>duration</code></td><td>오디오 길이(초).</td></tr>
+  <tr><td><code>text</code></td><td>전체 전사문. 보정을 켰으면 보정본입니다.</td></tr>
+  <tr><td><code>segments[].start</code>, <code>end</code></td><td>구간의 시작과 끝(초). 쉬는 곳에서 자른 28초 이하 구간입니다.</td></tr>
+  <tr><td><code>segments[].text</code></td><td>구간 본문. 보정본.</td></tr>
+  <tr><td><code>segments[].raw_text</code></td><td>보정 전 인식 원본. 보정으로 글이 바뀐 구간에만 있습니다.</td></tr>
+  <tr><td><code>segments[].seek</code> 등</td><td>OpenAI 응답 모양을 맞추려고 넣은 자리 채움 값입니다. 뜻이 없습니다.</td></tr>
+  <tr><td><code>correction.applied</code></td><td>보정을 돌렸는지. <code>correction=false</code>이거나 말소리가 없으면 <code>false</code>.</td></tr>
+  <tr><td><code>correction.model</code></td><td>보정에 쓴 모델. 돌리지 않았으면 빈 문자열.</td></tr>
+  <tr><td><code>correction.segments_changed</code></td><td>글이 바뀐 구간 수.</td></tr>
+</table></div>
+
+<h3>srt</h3>
+<div class="code"><div class="code-head"><span class="label">application/x-subrip</span></div>
+<pre><code>1
+00:00:00,000 --> 00:00:24,860
+이 시그모이드 함수를 이용해서 1과 0 사이로 압축을 하고 …
+
+2
+00:00:25,340 --> 00:00:52,100
+W 웨이트를 가지고 어떤 계산을 하죠. …
+</code></pre></div>
+
+<h3>vtt</h3>
+<div class="code"><div class="code-head"><span class="label">text/vtt</span></div>
+<pre><code>WEBVTT
+
+00:00:00.000 --> 00:00:24.860
+이 시그모이드 함수를 이용해서 1과 0 사이로 압축을 하고 …
+</code></pre></div>
+<p>자막 한 칸은 구간 하나입니다. 구간이 28초까지 갈 수 있어서 화면 자막으로 쓰기엔 길 수 있습니다. 짧은 자막이 필요하면 <code>verbose_json</code>을 받아 문장 단위로 나누어 쓰세요.</p>
+
+<h2 id="models">모델 목록</h2>
+<div class="endpoint"><span class="method get">GET</span>https://transcribe.toy.x.upstage.ai/v1/models</div>
+<p>키가 필요합니다. 키가 유효한지 확인하는 용도로도 쓸 수 있습니다.</p>
+<div class="code"><div class="code-head"><span class="label">200 OK</span></div>
+<pre><code>{
+  "object": "list",
+  "data": [{
+    "id": "solar-transcribe", "object": "model", "created": 1765152000, "owned_by": "upstage",
+    "languages": ["ar","de","el","en","es","fr","it","ja","ko","nl","pl","pt","vi","zh"],
+    "aliases": ["whisper-1","gpt-4o-transcribe","gpt-4o-mini-transcribe","gpt-4o-transcribe-diarize"]
+  }]
+}</code></pre></div>
+
+<h2 id="errors">오류</h2>
+<p>오류 본문은 OpenAI와 같은 모양입니다. <code>type</code>과 <code>code</code>에는 같은 값이 들어갑니다.</p>
+<div class="code"><div class="code-head"><span class="label">401 Unauthorized</span></div>
+<pre><code>{"error": {"message": "Invalid Upstage API key.", "type": "invalid_api_key", "code": "invalid_api_key"}}</code></pre></div>
+<div class="tablewrap"><table>
+  <tr><th>HTTP</th><th>code</th><th>언제</th><th>대응</th></tr>
+  <tr><td>400</td><td><code>invalid_request_error</code></td><td><code>file</code>이 없음, multipart가 아님, 지원하지 않는 언어나 형식, 풀 수 없는 오디오</td><td>요청을 고칩니다. 다시 보내도 같습니다.</td></tr>
+  <tr><td>400</td><td><code>model_not_found</code></td><td>모르는 <code>model</code></td><td><code>solar-transcribe</code>로 보냅니다.</td></tr>
+  <tr><td>401</td><td><code>invalid_api_key</code></td><td>키가 없거나 틀림</td><td>Upstage 키를 확인합니다. 틀린 키는 10분 동안 바로 거절합니다.</td></tr>
+  <tr><td>413</td><td><code>payload_too_large</code></td><td>파일이 25MB 초과</td><td>압축하거나 나눠 보냅니다.</td></tr>
+  <tr><td>429</td><td><code>rate_limit_exceeded</code></td><td>키 또는 IP의 분당 한도 초과</td><td>잠시 기다렸다 다시 보냅니다.</td></tr>
+  <tr><td>429</td><td><code>too_many_requests</code></td><td>서비스 전체가 동시에 3건을 처리 중</td><td>1~2초 뒤부터 간격을 늘려 가며 다시 보냅니다.</td></tr>
+  <tr><td>502</td><td><code>transcription_failed</code></td><td>인식 서버가 잘못된 응답을 줌</td><td>다시 보냅니다.</td></tr>
+  <tr><td>503</td><td><code>service_unavailable</code></td><td>인식 서버가 재시작 중(보통 20초쯤)</td><td>10~30초 뒤 다시 보냅니다.</td></tr>
+  <tr><td>503</td><td><code>auth_unavailable</code></td><td>Upstage에 키를 확인하지 못함</td><td>잠시 뒤 다시 보냅니다.</td></tr>
+</table></div>
+<p>앞단 프록시가 먼저 거절하면 본문이 JSON이 아닐 수 있습니다. 26MB를 넘는 본문(413), IP당 초당 3건을 넘는 몰아치기(429), 정의하지 않은 경로(404)가 그렇습니다. 상태 코드로 판단하세요.</p>
+<p>보정 단계가 실패해도 요청은 실패하지 않습니다. 그 구간은 인식 원본 그대로 돌려줍니다.</p>
+
+<h2 id="limits">한도</h2>
+<div class="tablewrap"><table>
+  <tr><th>대상</th><th>한도</th></tr>
+  <tr><td>파일 크기</td><td>25MB</td></tr>
+  <tr><td>오디오 길이</td><td>2시간. 넘는 부분은 전사하지 않습니다.</td></tr>
+  <tr><td>키당 요청</td><td>분당 30건</td></tr>
+  <tr><td>IP당 POST</td><td>분당 60건, 몰아칠 때 초당 3건(여유 10건)</td></tr>
+  <tr><td>동시 처리</td><td>서비스 전체 3건. 넘으면 기다리지 않고 바로 429</td></tr>
+  <tr><td>응답 대기</td><td>330초</td></tr>
+  <tr><td><code>prompt</code></td><td>1,000자</td></tr>
+</table></div>
+<p>25MB보다 큰 녹음은 낮은 비트레이트로 다시 인코딩하면 대부분 들어갑니다. 말소리는 모노 32~64kbps면 충분합니다.</p>
+<div class="code"><div class="code-head"><span class="label">16kbps 모노면 2시간이 약 14MB</span></div>
+<pre><code>ffmpeg -i long.wav -ac 1 -ar 16000 -b:a 16k long.mp3</code></pre></div>
+
+<h2 id="correction">문맥 보정</h2>
+<p>음성 인식은 소리가 비슷한 말을 자주 틀립니다. 특히 전문 용어와 외래어, 고유명사가 그렇습니다. 보정 단계는 글의 흐름을 아는 언어 모델에게 그 부분만 고치게 합니다.</p>
+<ol>
+  <li>인식 결과의 구간마다 Solar Mini 4.5를 한 번 부릅니다. 6개까지 동시에 부릅니다.</li>
+  <li>모델에게는 <strong>힌트</strong>(<code>prompt</code>), <strong>앞 문맥</strong>(바로 앞 인식 원본 500자), <strong>이번 구간</strong>을 줍니다.</li>
+  <li>모델은 확실히 잘못 들은 단어만 바꿉니다. 되풀이, 말 더듬, 군말, 어순, 말끝은 그대로 둡니다.</li>
+  <li>돌아온 글이 수정이 아니라 다시 쓰기로 보이면 버리고 원본을 씁니다. 빈 글, 길이가 0.6배보다 짧거나 1.5배보다 긴 글, 낱말의 20%(적어도 3개)를 넘게 바꾼 글이 그렇습니다.</li>
+</ol>
+<h3>힌트를 잘 쓰는 법</h3>
+<p>힌트가 없어도 문맥만으로 고치지만, 용어를 적어 주면 결과가 눈에 띄게 좋아집니다. 주제 한마디와 정확한 표기를 쉼표로 나열하세요. 괄호로 원어를 붙여도 됩니다.</p>
+<div class="code"><div class="code-head"><span class="label">prompt 예</span></div>
+<pre><code>머신러닝 강의. 하이포시시스(hypothesis), 코스트 함수, 리니어 리그레션, 시그모이드, 소프트맥스, 러닝 레이트</code></pre></div>
+<div class="tablewrap"><table>
+  <tr><th>인식 원본</th><th>보정 뒤</th><th>근거</th></tr>
+  <tr><td>마지막 <mark class="del">하이파티시스는</mark></td><td>마지막 <mark class="add">하이포시시스는</mark></td><td>힌트의 표기</td></tr>
+  <tr><td>리니어 <mark class="del">리그레이션을</mark> 구현도</td><td>리니어 <mark class="add">리그레션을</mark> 구현도</td><td>힌트의 표기</td></tr>
+</table></div>
+<h3>비용</h3>
+<p>보정은 요청에 쓴 Upstage 키로 <code>solar-mini-4-5</code> 채팅 API를 구간마다 한 번 호출합니다. 구간은 28초 이하이므로 60분 녹음이면 대략 130~200번입니다. 한 번에 들어가는 글은 지시문과 문맥 500자, 구간 본문이고 나오는 글은 구간 본문 길이입니다. 이 사용량은 Upstage 계정에 잡힙니다. 인식 단계에는 따로 드는 비용이 없습니다.</p>
+<p>비용이 들지 않게 하려면 <code>correction=false</code>를 보내세요.</p>
+<h3>한계</h3>
+<ul>
+  <li>소리가 전혀 다른 말로 잘못 들은 경우는 문맥으로도 못 고칠 수 있습니다.</li>
+  <li>힌트 없이 낯선 용어를 만나면 그럴듯한 다른 낱말로 바꿀 수 있습니다. 중요한 용어는 힌트에 적으세요.</li>
+  <li>원문이 꼭 필요하면 <code>verbose_json</code>의 <code>raw_text</code>와 비교하거나 보정을 끄세요.</li>
+</ul>
+
+<h2 id="segments">구간과 시간</h2>
+<ul>
+  <li>오디오는 16kHz 모노로 바꾼 다음 말이 쉬는 곳에서 자릅니다. 한 구간은 28초를 넘지 않습니다. 소리가 없는 부분은 건너뜁니다.</li>
+  <li>시간은 구간 단위로만 있습니다. 낱말 단위 시간은 없습니다. <code>timestamp_granularities[]=word</code>를 보내도 <code>words</code>는 오지 않습니다.</li>
+  <li>화자 구분은 하지 않습니다.</li>
+  <li>스트리밍은 하지 않습니다. 처리가 끝나면 한 번에 답합니다. 60분 녹음도 보통 10~20초 안에 끝납니다.</li>
+  <li>말소리가 없는 파일은 빈 <code>text</code>와 빈 <code>segments</code>를 200으로 돌려줍니다.</li>
+</ul>
+
+<h2 id="languages">언어</h2>
+<div class="tablewrap"><table>
+  <tr><th>코드</th><th>언어</th><th>코드</th><th>언어</th></tr>
+  <tr><td><code>ko</code></td><td>한국어</td><td><code>en</code></td><td>영어</td></tr>
+  <tr><td><code>ja</code></td><td>일본어</td><td><code>zh</code></td><td>중국어</td></tr>
+  <tr><td><code>de</code></td><td>독일어</td><td><code>fr</code></td><td>프랑스어</td></tr>
+  <tr><td><code>es</code></td><td>스페인어</td><td><code>it</code></td><td>이탈리아어</td></tr>
+  <tr><td><code>pt</code></td><td>포르투갈어</td><td><code>nl</code></td><td>네덜란드어</td></tr>
+  <tr><td><code>pl</code></td><td>폴란드어</td><td><code>el</code></td><td>그리스어</td></tr>
+  <tr><td><code>vi</code></td><td>베트남어</td><td><code>ar</code></td><td>아랍어</td></tr>
+</table></div>
+<p>목록에 없는 코드를 보내면 400입니다. <code>language</code>를 비우면 모델이 언어를 스스로 판단합니다. 번역은 하지 않습니다. 말한 언어 그대로 적습니다.</p>
+
+<h2 id="compat">OpenAI 호환</h2>
+<p>OpenAI 공식 SDK(Python, Node.js 등)의 <code>audio.transcriptions.create</code>가 그대로 동작합니다. 다른 점은 아래와 같습니다.</p>
+<div class="tablewrap"><table>
+  <tr><th>항목</th><th>OpenAI</th><th>Solar Transcribe</th></tr>
+  <tr><td><code>model</code></td><td><code>whisper-1</code> 등</td><td><code>solar-transcribe</code>. OpenAI 이름으로 보내도 받습니다.</td></tr>
+  <tr><td><code>prompt</code></td><td>인식 모델의 문체·용어 유도</td><td>보정 단계의 힌트</td></tr>
+  <tr><td><code>correction</code></td><td>없음</td><td>추가 항목. <code>false</code>면 보정 끔</td></tr>
+  <tr><td><code>verbose_json</code></td><td><code>segments</code>, <code>words</code></td><td><code>segments</code>만. <code>raw_text</code>, <code>correction</code>이 더 있음</td></tr>
+  <tr><td><code>temperature</code></td><td>사용</td><td>무시</td></tr>
+  <tr><td>낱말 시간, 화자 구분, 스트리밍</td><td>모델에 따라 지원</td><td>지원하지 않음</td></tr>
+  <tr><td><code>/v1/audio/translations</code></td><td>있음</td><td>없음(404)</td></tr>
+</table></div>
+
+<h2 id="speed">속도</h2>
+<p>RTX A6000 한 장에서 잰 인식 단계 시간입니다. 길수록 여러 구간을 한 번에 처리해서 배율이 올라갑니다.</p>
+<div class="tablewrap"><table>
+  <tr><th>오디오 길이</th><th>전사 시간</th><th>실시간 대비</th></tr>
+  <tr><td>5초</td><td>0.21초</td><td>24배</td></tr>
+  <tr><td>30초</td><td>1.40초</td><td>21배</td></tr>
+  <tr><td>73초</td><td>1.58초</td><td>46배</td></tr>
+  <tr><td>10분</td><td>2.47초</td><td>243배</td></tr>
+  <tr><td>60분</td><td>7.24초</td><td>497배</td></tr>
+</table></div>
+<p>보정을 켜면 구간 수에 따라 1초에서 수 초가 더해집니다. 업로드 시간은 따로입니다.</p>
+
+<h2 id="privacy">데이터 처리</h2>
+<ul>
+  <li>올린 오디오와 전사문은 저장하지 않습니다. 처리하는 동안 메모리와 임시 파일에만 있다가 지워집니다.</li>
+  <li>로그에는 파일 크기, 오디오 길이, 구간 수, 처리 시간, 키 해시 앞 10자만 남습니다.</li>
+  <li>보정을 켜면 전사문이 Upstage Solar API로 전달됩니다. 오디오는 전달되지 않습니다.</li>
+  <li>첫 화면의 무료 체험(<code>/v1/demo/…</code>)은 그 페이지 전용입니다. API로 쓸 수 없고 하루 10번, 10MB, 10분까지 받습니다.</li>
+</ul>
+
+<h2 id="llms">llms.txt · OpenAPI</h2>
+<p>코딩 에이전트와 LLM이 읽기 좋은 형식으로도 같은 내용을 제공합니다.</p>
+<div class="tablewrap"><table>
+  <tr><th>주소</th><th>내용</th></tr>
+  <tr><td><a href="/llms.txt">/llms.txt</a></td><td>요약과 핵심 사용법, 다른 문서로 가는 링크 (마크다운)</td></tr>
+  <tr><td><a href="/llms-full.txt">/llms-full.txt</a></td><td>이 문서 전체를 한 파일로 (마크다운, 영어)</td></tr>
+  <tr><td><a href="/openapi.json">/openapi.json</a></td><td>OpenAPI 3.1 명세</td></tr>
+</table></div>
+<div class="code"><div class="code-head"><span class="label">에이전트에게 이렇게 말하면 됩니다</span><button type="button" class="copy">복사</button></div>
+<pre><code>https://transcribe.toy.x.upstage.ai/llms-full.txt 를 읽고, 이 API로 recordings/ 폴더의 오디오를 전사해서 SRT로 저장하는 스크립트를 만들어 줘. 키는 환경변수 UPSTAGE_API_KEY를 써.</code></pre></div>
+</article>
+</div>
+</body>
+</html>

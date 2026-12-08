@@ -18,7 +18,7 @@ server {
     client_body_timeout 10s;
     client_header_timeout 10s;
     limit_conn transcribe_conn 10;
-    gzip on; gzip_proxied any; gzip_types text/css application/javascript text/javascript application/json;
+    gzip on; gzip_proxied any; gzip_types text/css application/javascript text/javascript application/json text/markdown text/plain image/svg+xml;
 
     proxy_http_version 1.1;
     proxy_set_header Host $host;
@@ -39,12 +39,33 @@ server {
         proxy_send_timeout 330s;
         proxy_pass http://127.0.0.1:8630;
     }
+    # Keyless try-it for the demo page (the app allows same-origin browser requests only, 10 a day per address).
+    location = /v1/demo/transcriptions {
+        limit_except POST { deny all; }
+        limit_req zone=transcribe_api burst=5 nodelay;
+        limit_req_status 429;
+        client_max_body_size 11m;
+        client_body_timeout 120s;
+        proxy_request_buffering off;
+        proxy_read_timeout 330s;
+        proxy_send_timeout 330s;
+        proxy_pass http://127.0.0.1:8630;
+    }
+    location = /v1/demo/quota {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8630;
+    }
     location = /v1/models {
         limit_except GET { deny all; }
         limit_req zone=transcribe_api burst=10 nodelay;
         proxy_pass http://127.0.0.1:8630;
     }
     location = / {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8630;
+    }
+    # API docs for people (/docs) and for agents (llms.txt, OpenAPI)
+    location ~ ^/(docs|llms\.txt|llms-full\.txt|openapi\.json|robots\.txt)$ {
         limit_except GET { deny all; }
         proxy_pass http://127.0.0.1:8630;
     }

@@ -56,6 +56,13 @@ impl Limiter {
         true
     }
 
+    /// Hits recorded for `key` within `window`, without adding one.
+    pub fn count(&self, key: &str, window: Duration) -> usize {
+        let now = Instant::now();
+        let w = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        w.get(key).map_or(0, |q| q.iter().filter(|t| now.duration_since(**t) < window).count())
+    }
+
     /// Drop entries with no hit in the last `max_window` (the longest window any caller uses).
     pub fn sweep(&self, max_window: Duration) {
         let now = Instant::now();
