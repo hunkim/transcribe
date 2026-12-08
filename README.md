@@ -46,3 +46,9 @@ cd web && cargo test && cargo run -- -addr 127.0.0.1:8630 -root /tmp/transcribe
 ```
 
 The server expects the worker on `127.0.0.1:8623`.
+
+## Hosts
+
+- GPU host `voice`: `~/transcribe` (`bin/` installed binaries and scripts, `repo/` deploy clone, `logs/`). Server on
+  `127.0.0.1:8630`, worker on `127.0.0.1:8623`; the model cache is shared with Solar Voice (`~/voice/hf`).
+- Proxy host `sun`: nginx site `transcribe` and `transcribe-tunnel.service` (forward-only key to port 8630).
