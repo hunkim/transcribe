@@ -9,9 +9,10 @@ map $http_x_forwarded_for $transcribe_client {
 limit_req_zone  $transcribe_client zone=transcribe_api:10m rate=3r/s;
 limit_conn_zone $transcribe_client zone=transcribe_conn:10m;
 
+# <LISTEN_PORT>: the port the load balancer forwards to on the proxy host (set it when installing).
 server {
-    listen 30003;
-    listen [::]:30003;
+    listen <LISTEN_PORT>;
+    listen [::]:<LISTEN_PORT>;
     server_name transcribe.toy.x.upstage.ai;
 
     client_max_body_size 1k;
